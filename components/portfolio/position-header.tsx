@@ -133,9 +133,12 @@ function DelegationActions({
             </MenuItem>
           )}
           {Boolean(bonders?.length) && (
-            <MenuItem onClick={() => setShowAuthorized(true)}>
-              <ShieldCheck /> Authorized wallets
-            </MenuItem>
+            <>
+              <MenuSeparator />
+              <MenuItem onClick={() => setShowAuthorized(true)}>
+                <ShieldCheck /> Manage authorized wallets
+              </MenuItem>
+            </>
           )}
         </MenuContent>
       </Menu>

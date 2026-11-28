@@ -39,7 +39,7 @@ export function AuthorizedWalletsDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Authorized wallets</DialogTitle>
+          <DialogTitle>Manage authorized wallets</DialogTitle>
           <DialogDescription>
             These wallets can transfer stake into {who}. They can&apos;t move
             stake out of it or act for it.

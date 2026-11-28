@@ -246,11 +246,6 @@ function RowActions({
               <Minus /> Undelegate
             </MenuItem>
           )}
-          {Boolean(bonders?.length) && (
-            <MenuItem onClick={() => setShowAuthorized(true)}>
-              <ShieldCheck /> Authorized wallets
-            </MenuItem>
-          )}
           {position.fees >= DUST_ETH && (
             <>
               <MenuSeparator />
@@ -267,9 +262,14 @@ function RowActions({
               </MenuItem>
             </>
           )}
+          {(saved || Boolean(bonders?.length)) && <MenuSeparator />}
+          {Boolean(bonders?.length) && (
+            <MenuItem onClick={() => setShowAuthorized(true)}>
+              <ShieldCheck /> Manage authorized wallets
+            </MenuItem>
+          )}
           {saved && (
             <>
-              <MenuSeparator />
               <MenuItem
                 className="text-destructive [&_svg]:text-destructive"
                 onClick={removeAccount}
