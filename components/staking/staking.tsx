@@ -101,6 +101,11 @@ import {
   isUnauthorizedBonder,
   unauthorizedBonderMessage,
 } from "@/lib/staking/authorization";
+import {
+  claimHeld,
+  claimHeldMessage,
+  isClaimHeldError,
+} from "@/lib/staking/claim-hold";
 import { useProtocolContract } from "@/lib/staking/contracts";
 import {
   findCutSpike,
@@ -808,6 +813,50 @@ function StakingFlow({
   const currentDelegate = (
     delegatorInfo as readonly unknown[] | undefined
   )?.[2] as string | undefined;
+
+  // Claiming into this wallet: whether the protocol would hold it, which
+  // depends on the wallet's own orchestrator, not the one the stake comes
+  // from.
+  const claiming = action.kind === "claimMigrated";
+  const ownDelegate =
+    currentDelegate && !/^0x0+$/.test(currentDelegate)
+      ? (currentDelegate.toLowerCase() as `0x${string}`)
+      : undefined;
+  const { data: ownOrchestrator } = useReadContracts({
+    allowFailure: false,
+    contracts: [
+      {
+        address: bm,
+        abi: bondingManager,
+        functionName: "isActiveTranscoder",
+        args: [ownDelegate!],
+        chainId: L2_CHAIN.id,
+      },
+      {
+        address: bm,
+        abi: bondingManager,
+        functionName: "getTranscoder",
+        args: [ownDelegate!],
+        chainId: L2_CHAIN.id,
+      },
+    ],
+    query: { ...LIVE_READ, enabled: Boolean(claiming && bm && ownDelegate) },
+  });
+  const { name: ownDelegateEns } = useIdentity(claiming ? ownDelegate : null);
+  const ownDelegateName =
+    ownDelegateEns ?? (ownDelegate ? shortAddress(ownDelegate) : "");
+  const claimIsHeld =
+    claiming &&
+    delegatorInfo != null &&
+    ownOrchestrator != null &&
+    protocol != null &&
+    claimHeld({
+      bonded: (delegatorInfo as readonly bigint[])[0],
+      lastClaimRound: Number((delegatorInfo as readonly bigint[])[5]),
+      currentRound: protocol.currentRound,
+      orchestratorActive: ownOrchestrator[0],
+      lastRewardRound: Number(ownOrchestrator[1][0]),
+    });
 
   // Delegating: the orchestrator's recent cut changes, for a sharp rise.
   // A window's span further back, for the cut in force when it opened.
@@ -1823,16 +1872,11 @@ function StakingFlow({
                   secondary={destOrch ? terms(destOrch) : "Not active now"}
                 />
               </div>
-              {destOrch &&
-              protocol &&
-              destOrch.lastRewardRound !== protocol.currentRound ? (
-                // The pool's stake can't move until its orchestrator has
-                // called reward this round (ILLEGAL_CLAIM_EARNINGS).
+              {claimIsHeld ? (
+                // Held on this wallet's own orchestrator, not the pool's
+                // (see claimHeld).
                 <Notice tone="warning">
-                  This orchestrator hasn&apos;t called reward yet this round.
-                  The protocol holds claims from their pool until they do, so
-                  the pool doesn&apos;t miss this round&apos;s rewards. If
-                  claiming fails, try again later this round.
+                  {claimHeldMessage(ownDelegateName)}
                 </Notice>
               ) : destOrch ? (
                 <span className="text-ui-caption text-muted-foreground">
@@ -1872,21 +1916,29 @@ function StakingFlow({
       );
       run = async () => {
         const c = claim!;
-        await tx.send({
-          address: L2_MIGRATOR,
-          abi: l2Migrator,
-          functionName: "claimStake",
-          args: [
-            c.args.delegate,
-            c.args.stake,
-            c.args.fees,
-            c.args.proof,
-            // Only used without a pool: a pool's stake stays where it is.
-            (!pooled && hasStake && destination
-              ? destination
-              : zeroAddress) as Hex,
-          ],
-        });
+        try {
+          await tx.send({
+            address: L2_MIGRATOR,
+            abi: l2Migrator,
+            functionName: "claimStake",
+            args: [
+              c.args.delegate,
+              c.args.stake,
+              c.args.fees,
+              c.args.proof,
+              // Only used without a pool: a pool's stake stays where it is.
+              (!pooled && hasStake && destination
+                ? destination
+                : zeroAddress) as Hex,
+            ],
+          });
+        } catch (e) {
+          // Name the orchestrator it's waiting on: this wallet's own.
+          if (isClaimHeldError(e) && ownDelegate) {
+            throw new Error(claimHeldMessage(ownDelegateName));
+          }
+          throw e;
+        }
       };
       break;
     }
@@ -1949,6 +2001,7 @@ function StakingFlow({
     // An authorization changes nothing the portfolio shows.
     if (authorizing) {
       toast.success(successTitle, { action: view });
+      refreshWhenIndexed(queryClient, tx.block, [["third-party-bonders"]]);
       return;
     }
     // A claim is read on-chain, so it can refresh now.
@@ -1998,6 +2051,9 @@ function StakingFlow({
             onExecuted={(block) => {
               refresh();
               if (authorizing) {
+                refreshWhenIndexed(queryClient, block, [
+                  ["third-party-bonders"],
+                ]);
                 toast.success(successTitle);
                 return;
               }
