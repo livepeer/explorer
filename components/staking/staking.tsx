@@ -97,6 +97,10 @@ import {
 import { useIsSafe } from "@/lib/hooks/safe";
 import { useAddresses, usePortfolioAccounts } from "@/lib/hooks/watchlist";
 import { useMigrationClaim } from "@/lib/migration/claim";
+import {
+  isUnauthorizedBonder,
+  unauthorizedBonderMessage,
+} from "@/lib/staking/authorization";
 import { useProtocolContract } from "@/lib/staking/contracts";
 import {
   findCutSpike,
@@ -138,7 +142,26 @@ export type StakingAction = (
   | { kind: "rebond"; lockId: number; amount: number; delegate: string }
   | { kind: "withdrawFees"; amount: number }
   /** Move delegated stake to another portfolio wallet, without unbonding. */
-  | { kind: "transfer"; delegate: string; staked: number }
+  | {
+      kind: "transfer";
+      delegate: string;
+      staked: number;
+      /** Pick up a transfer already filled in: the receiver and amount. */
+      to?: string;
+      amount?: string;
+    }
+  /**
+   * Let another wallet add stake to this one (or stop it), which a transfer
+   * into this wallet needs first. Signed by the receiving wallet, so
+   * `account` is the receiver and `bonder` the wallet that sends the stake.
+   */
+  | {
+      kind: "authorizeBonder";
+      bonder: string;
+      authorized: boolean;
+      /** The transfer this is for, offered again once it's done. */
+      then?: StakingAction;
+    }
   /** Claim stake and fees held since the move to Arbitrum (LIP-73). */
   | { kind: "claimMigrated" }
 ) & {
@@ -602,6 +625,7 @@ const VERB: Record<StakingAction["kind"], string> = {
   rebond: "redelegate",
   withdrawFees: "withdraw its fees",
   transfer: "transfer its stake",
+  authorizeBonder: "authorize the transfer",
   claimMigrated: "claim its stake",
 };
 
@@ -631,7 +655,7 @@ function AccountGate({
     // Keyed so a later account switch restarts the flow with fresh reads.
     return (
       <StakingFlow
-        key={active}
+        key={`${active}:${action.kind}`}
         action={action}
         onDone={onDone}
         signer={active}
@@ -639,7 +663,10 @@ function AccountGate({
     );
   }
 
-  const verb = VERB[action.kind];
+  const verb =
+    action.kind === "authorizeBonder" && !action.authorized
+      ? "remove the authorization"
+      : VERB[action.kind];
   const name = label ?? (target ? shortAddress(target) : null);
 
   return (
@@ -697,6 +724,7 @@ function StakingFlow({
   signer: string;
 }) {
   const { address, chainId, connector } = useAccount();
+  const { open } = useStaking();
   const { switchChainAsync } = useSwitchChain();
   const config = useConfig();
   const queryClient = useQueryClient();
@@ -711,7 +739,9 @@ function StakingFlow({
   // chosen in the dialog (preselected: the best reliable orchestrator).
   const [claimTo, setClaimTo] = useState<string>();
   const { data: prices } = usePrices();
-  const [amount, setAmount] = useState("");
+  const [amount, setAmount] = useState(
+    action.kind === "transfer" ? action.amount ?? "" : ""
+  );
   const [error, setError] = useState<string | null>(null);
 
   const account = address?.toLowerCase();
@@ -806,7 +836,11 @@ function StakingFlow({
   // Where the stake goes: a portfolio wallet or an address typed in. Either
   // has to be chosen and vouched for: watching an address doesn't mean you
   // control it, so a saved wallet is never picked for you.
-  const [picked, setPicked] = useState<Recipient | null>(null);
+  const [picked, setPicked] = useState<Recipient | null>(
+    action.kind === "transfer" && action.to
+      ? { address: action.to.toLowerCase() }
+      : null
+  );
   const [vouched, setVouched] = useState(false);
   const receiver = picked?.address ?? null;
   const { name: receiverName } = useIdentity(receiver);
@@ -851,6 +885,22 @@ function StakingFlow({
     chainId: L2_CHAIN.id,
     query: { ...LIVE_READ, enabled: Boolean(transferring && bm && receiver) },
   });
+  // Authorizing: what the chain says now, so one already in place (set
+  // somewhere else, or a moment ago) isn't asked for again.
+  const authorizing = action.kind === "authorizeBonder";
+  const { data: bonderAuthorized, refetch: refetchAuthorized } =
+    useReadContract({
+      address: bm,
+      abi: bondingManager,
+      functionName: "isThirdPartyBonderAuthorized",
+      args: [
+        signer as `0x${string}`,
+        (authorizing ? action.bonder : zeroAddress) as `0x${string}`,
+      ],
+      chainId: L2_CHAIN.id,
+      query: { ...LIVE_READ, enabled: Boolean(authorizing && bm) },
+    });
+  const { name: bonderEns } = useIdentity(authorizing ? action.bonder : null);
   // LPT this wallet holds on Ethereum can't be delegated until it's bridged,
   // so the delegate form points to the bridge when there's some.
   const { bridge } = useBridge();
@@ -891,6 +941,11 @@ function StakingFlow({
     refetchBalance();
     refetchAllowance();
     refetchStatus();
+    if (authorizing) {
+      refetchAuthorized();
+      // The transfer this unblocks is checked again, not read from cache.
+      queryClient.invalidateQueries({ queryKey: ["simulateContract"] });
+    }
   };
 
   const isSafe = useIsSafe(signer);
@@ -999,6 +1054,11 @@ function StakingFlow({
   let run: () => Promise<void> = async () => {};
   let canRun = Boolean(bm && account);
   let successTitle = "Transaction confirmed";
+  // What the finished screen says and offers, when it isn't the portfolio.
+  let successBody: React.ReactNode = null;
+  let next: { label: string; action: StakingAction } | null = null;
+  // Nothing left to sign: the chain already has what this would set.
+  let alreadyDone = false;
 
   const needsApproval =
     action.kind === "delegate" &&
@@ -1416,15 +1476,29 @@ function StakingFlow({
     }
     case "transfer": {
       const max = bonded || action.staked;
+      const toLabel =
+        picked?.label ?? receivers.find((r) => r.address === receiver)?.label;
       const toName =
-        picked?.label ??
-        receiverName ??
-        (receiver ? shortAddress(receiver) : "");
+        toLabel ?? receiverName ?? (receiver ? shortAddress(receiver) : "");
       // Pending stake can't move yet; say so instead of the revert.
       const blocked =
         simulation.error && !pendingDelegator
           ? transferBlocked(simulation.error, toName)
           : null;
+      // The receiver has to allow this wallet first: offered right here,
+      // and the transfer is picked back up once it's signed.
+      const unauthorized =
+        Boolean(receiver) &&
+        !pendingDelegator &&
+        isUnauthorizedBonder(simulation.error);
+      const authorize = () =>
+        open({
+          kind: "authorizeBonder",
+          account: receiver!,
+          bonder: signer,
+          authorized: true,
+          then: { ...action, account: signer, to: receiver!, amount },
+        });
       const stakeWith = (stake: number, delegate: string) => (
         <>
           {formatLPT(stake)} with <OrchestratorName address={delegate} />
@@ -1481,7 +1555,7 @@ function StakingFlow({
               <div className="flex flex-col gap-1.5">
                 <div className="flex items-center gap-2.5 rounded-lg border border-hairline px-3 py-2.5">
                   <RecipientRow
-                    recipient={picked}
+                    recipient={{ ...picked, label: toLabel }}
                     status={status(picked)}
                     onClear={() => {
                       setPicked(null);
@@ -1515,7 +1589,18 @@ function StakingFlow({
             maxLabel="Delegated"
             autoFocus={false}
           />
-          {blocked ? (
+          {unauthorized ? (
+            <Notice tone="warning">
+              {unauthorizedBonderMessage(toName)}{" "}
+              <button
+                type="button"
+                onClick={authorize}
+                className="cursor-pointer font-medium text-foreground underline-offset-2 hover:underline"
+              >
+                Authorize from {toName}
+              </button>
+            </Notice>
+          ) : blocked ? (
             <Notice tone="warning">{blocked}</Notice>
           ) : landsWith && receiver ? (
             receiverFresh ? (
@@ -1567,6 +1652,69 @@ function StakingFlow({
           }
         }
         await tx.send(simulation.data!.request);
+      };
+      break;
+    }
+    case "authorizeBonder": {
+      const bonder = action.bonder.toLowerCase();
+      const bonderLabel = portfolio.find((a) => a.address === bonder)?.label;
+      const bonderName = bonderLabel ?? bonderEns ?? shortAddress(bonder);
+      const resume = action.then;
+      // Already as asked: nothing to sign.
+      const alreadySet =
+        bonderAuthorized != null && bonderAuthorized === action.authorized;
+      title = action.authorized ? "Authorize wallet" : "Remove authorization";
+      description = action.authorized
+        ? `Lets ${bonderName} transfer stake into this wallet. That's all it allows: it can't move stake out of this wallet or act for it.`
+        : `Stops ${bonderName} from transferring stake into this wallet. Stake already here isn't affected.`;
+      cta = action.authorized ? "Authorize" : "Remove";
+      successTitle = action.authorized
+        ? "Wallet authorized"
+        : "Authorization removed";
+      canRun = canRun && bonderAuthorized != null && !alreadySet;
+      alreadyDone = alreadySet;
+      successBody = action.authorized
+        ? resume
+          ? `${bonderName} can now transfer stake into this wallet. Switch back to ${bonderName} to finish the transfer.`
+          : `${bonderName} can now transfer stake into this wallet.`
+        : `${bonderName} can no longer transfer stake into this wallet.`;
+      if (resume) next = { label: "Continue transfer", action: resume };
+      body = (
+        <>
+          <div className="flex flex-col gap-1.5">
+            <div className="text-ui-caption text-muted-foreground">
+              {action.authorized ? "Wallet to authorize" : "Wallet to remove"}
+            </div>
+            <div className="rounded-lg border border-hairline p-3">
+              <Identity
+                address={bonder}
+                href={null}
+                size={26}
+                label={bonderLabel}
+              />
+            </div>
+            {/* The whole address, checksummed: a shortened one is easy to
+                imitate. */}
+            <div className="font-mono text-ui-caption break-all text-muted-foreground">
+              {getAddress(bonder)}
+            </div>
+          </div>
+          {alreadySet && (
+            <Notice>
+              {action.authorized
+                ? `${bonderName} is already authorized to transfer stake into this wallet.`
+                : `${bonderName} isn't authorized to transfer stake into this wallet.`}
+            </Notice>
+          )}
+        </>
+      );
+      run = async () => {
+        await tx.send({
+          address: bm!,
+          abi: bondingManager,
+          functionName: "setThirdPartyBonderAuthorization",
+          args: [bonder as `0x${string}`, action.authorized],
+        });
       };
       break;
     }
@@ -1798,6 +1946,11 @@ function StakingFlow({
     };
     // One toast for the whole lifecycle: confirmed on-chain, then updated
     // once the subgraph has indexed the block and the views have refetched.
+    // An authorization changes nothing the portfolio shows.
+    if (authorizing) {
+      toast.success(successTitle, { action: view });
+      return;
+    }
     // A claim is read on-chain, so it can refresh now.
     queryClient.invalidateQueries({ queryKey: ["migration-claim"] });
     const id = toast.loading(`${successTitle} · updating your portfolio…`, {
@@ -1844,6 +1997,10 @@ function StakingFlow({
             id={tx.hash ?? approveTx.hash}
             onExecuted={(block) => {
               refresh();
+              if (authorizing) {
+                toast.success(successTitle);
+                return;
+              }
               refreshWhenIndexed(queryClient, block, [
                 ["portfolio"],
                 ["account-events"],
@@ -1856,6 +2013,8 @@ function StakingFlow({
           >
             {approveTx.proposed && !tx.proposed
               ? "Once your Safe's owners sign and execute the approval, open this again to finish."
+              : authorizing && action.then
+              ? "Once your Safe's owners sign and execute it, start the transfer again from the sending wallet."
               : undefined}
           </SafeProposed>
         ) : finished ? (
@@ -1864,8 +2023,8 @@ function StakingFlow({
               <Check className="size-6" />
             </span>
             <p className="text-ui-body text-muted-foreground">
-              Your portfolio updates automatically as soon as the network data
-              catches up, usually within a few seconds.
+              {successBody ??
+                "Your portfolio updates automatically as soon as the network data catches up, usually within a few seconds."}
             </p>
             {tx.hash && (
               <a
@@ -1895,7 +2054,15 @@ function StakingFlow({
         )}
       </DialogBody>
       <DialogFooter>
-        {finished || proposed ? (
+        {next && !proposed && (finished || alreadyDone) ? (
+          <Button
+            variant="primary"
+            onClick={() => open(next!.action)}
+            className="w-full sm:w-auto"
+          >
+            {next.label}
+          </Button>
+        ) : finished || proposed ? (
           <Button
             variant="primary"
             onClick={onDone}
