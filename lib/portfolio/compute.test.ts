@@ -645,6 +645,36 @@ describe("fees around a claim", () => {
     expect(result.series[1].fees).toBeCloseTo(0.55, 9);
   });
 
+  it("counts the fees staked commission earned, but not as fee cut", () => {
+    // 1 LPT of commission from round 11 is staked through round 12's 1 ETH
+    // of fees, half of it kept: 0.5 · 1/1000 earned by the commission.
+    const history = new PoolHistory([
+      pool(10, 1),
+      pool(11, 1, {
+        rewardTokens: lpt(10),
+        rewardCut: 100_000n,
+        totalStake: lpt(1000),
+      }),
+      pool(12, 1, { fees: E18, feeShare: 500_000n, totalStake: lpt(1000) }),
+    ]);
+    const { series } = computeAccount({
+      account: {
+        id: D,
+        delegate: D,
+        bondedAmount: lpt(100),
+        fees: 0n,
+        lastClaimRound: 10,
+      },
+      snapshots: [
+        { account: D, delegate: D, round: 10, bondedAmount: lpt(100) },
+      ],
+      pools: new Map([[D, history]]),
+      rounds: rounds(10, 12),
+    });
+    expect(series[2].feeCommission).toBeCloseTo(0.5, 12);
+    expect(series[2].fees).toBeCloseTo(0.5005, 12);
+  });
+
   it("discounts fees by the factor the stake was bonded at", () => {
     const history = new PoolHistory([
       pool(10, 2, { cff: milli }),

@@ -363,7 +363,6 @@ export function computeAccount({
     if (ownPool && ownPool.fees > 0n) {
       const toDelegators = (ownPool.fees * ownPool.feeShare) / PPM;
       const cut = ownPool.fees - toDelegators;
-      feeWei += cut;
       feeCutWei += cut;
       feeCommissionRound =
         cut +
@@ -371,6 +370,7 @@ export function computeAccount({
           ? percOf(toDelegators, stakedCommission, ownPool.totalStake)
           : 0n);
       feeCommission += feeCommissionRound;
+      feeWei += feeCommissionRound;
     }
 
     if (prev?.delegate && prev.bondedAmount > 0n) {
