@@ -97,6 +97,15 @@ import {
 import { useIsSafe } from "@/lib/hooks/safe";
 import { useAddresses, usePortfolioAccounts } from "@/lib/hooks/watchlist";
 import { useMigrationClaim } from "@/lib/migration/claim";
+import {
+  isUnauthorizedBonder,
+  unauthorizedBonderMessage,
+} from "@/lib/staking/authorization";
+import {
+  claimHeld,
+  claimHeldMessage,
+  isClaimHeldError,
+} from "@/lib/staking/claim-hold";
 import { useProtocolContract } from "@/lib/staking/contracts";
 import {
   findCutSpike,
@@ -138,7 +147,26 @@ export type StakingAction = (
   | { kind: "rebond"; lockId: number; amount: number; delegate: string }
   | { kind: "withdrawFees"; amount: number }
   /** Move delegated stake to another portfolio wallet, without unbonding. */
-  | { kind: "transfer"; delegate: string; staked: number }
+  | {
+      kind: "transfer";
+      delegate: string;
+      staked: number;
+      /** Pick up a transfer already filled in: the receiver and amount. */
+      to?: Recipient;
+      amount?: string;
+    }
+  /**
+   * Let another wallet add stake to this one (or stop it), which a transfer
+   * into this wallet needs first. Signed by the receiving wallet, so
+   * `account` is the receiver and `bonder` the wallet that sends the stake.
+   */
+  | {
+      kind: "authorizeBonder";
+      bonder: string;
+      authorized: boolean;
+      /** The transfer this is for, offered again once it's done. */
+      then?: StakingAction;
+    }
   /** Claim stake and fees held since the move to Arbitrum (LIP-73). */
   | { kind: "claimMigrated" }
 ) & {
@@ -602,6 +630,7 @@ const VERB: Record<StakingAction["kind"], string> = {
   rebond: "redelegate",
   withdrawFees: "withdraw its fees",
   transfer: "transfer its stake",
+  authorizeBonder: "authorize the transfer",
   claimMigrated: "claim its stake",
 };
 
@@ -631,7 +660,7 @@ function AccountGate({
     // Keyed so a later account switch restarts the flow with fresh reads.
     return (
       <StakingFlow
-        key={active}
+        key={`${active}:${action.kind}`}
         action={action}
         onDone={onDone}
         signer={active}
@@ -639,7 +668,10 @@ function AccountGate({
     );
   }
 
-  const verb = VERB[action.kind];
+  const verb =
+    action.kind === "authorizeBonder" && !action.authorized
+      ? "remove the authorization"
+      : VERB[action.kind];
   const name = label ?? (target ? shortAddress(target) : null);
 
   return (
@@ -697,6 +729,7 @@ function StakingFlow({
   signer: string;
 }) {
   const { address, chainId, connector } = useAccount();
+  const { open } = useStaking();
   const { switchChainAsync } = useSwitchChain();
   const config = useConfig();
   const queryClient = useQueryClient();
@@ -711,7 +744,9 @@ function StakingFlow({
   // chosen in the dialog (preselected: the best reliable orchestrator).
   const [claimTo, setClaimTo] = useState<string>();
   const { data: prices } = usePrices();
-  const [amount, setAmount] = useState("");
+  const [amount, setAmount] = useState(
+    action.kind === "transfer" ? action.amount ?? "" : ""
+  );
   const [error, setError] = useState<string | null>(null);
 
   const account = address?.toLowerCase();
@@ -779,6 +814,50 @@ function StakingFlow({
     delegatorInfo as readonly unknown[] | undefined
   )?.[2] as string | undefined;
 
+  // Claiming into this wallet: whether the protocol would hold it, which
+  // depends on the wallet's own orchestrator, not the one the stake comes
+  // from.
+  const claiming = action.kind === "claimMigrated";
+  const ownDelegate =
+    currentDelegate && !/^0x0+$/.test(currentDelegate)
+      ? (currentDelegate.toLowerCase() as `0x${string}`)
+      : undefined;
+  const { data: ownOrchestrator } = useReadContracts({
+    allowFailure: false,
+    contracts: [
+      {
+        address: bm,
+        abi: bondingManager,
+        functionName: "isActiveTranscoder",
+        args: [ownDelegate!],
+        chainId: L2_CHAIN.id,
+      },
+      {
+        address: bm,
+        abi: bondingManager,
+        functionName: "getTranscoder",
+        args: [ownDelegate!],
+        chainId: L2_CHAIN.id,
+      },
+    ],
+    query: { ...LIVE_READ, enabled: Boolean(claiming && bm && ownDelegate) },
+  });
+  const { name: ownDelegateEns } = useIdentity(claiming ? ownDelegate : null);
+  const ownDelegateName =
+    ownDelegateEns ?? (ownDelegate ? shortAddress(ownDelegate) : "");
+  const claimIsHeld =
+    claiming &&
+    delegatorInfo != null &&
+    ownOrchestrator != null &&
+    protocol != null &&
+    claimHeld({
+      bonded: (delegatorInfo as readonly bigint[])[0],
+      lastClaimRound: Number((delegatorInfo as readonly bigint[])[5]),
+      currentRound: protocol.currentRound,
+      orchestratorActive: ownOrchestrator[0],
+      lastRewardRound: Number(ownOrchestrator[1][0]),
+    });
+
   // Delegating: the orchestrator's recent cut changes, for a sharp rise.
   // A window's span further back, for the cut in force when it opened.
   const [cutSince] = useState(
@@ -806,7 +885,9 @@ function StakingFlow({
   // Where the stake goes: a portfolio wallet or an address typed in. Either
   // has to be chosen and vouched for: watching an address doesn't mean you
   // control it, so a saved wallet is never picked for you.
-  const [picked, setPicked] = useState<Recipient | null>(null);
+  const [picked, setPicked] = useState<Recipient | null>(
+    action.kind === "transfer" ? action.to ?? null : null
+  );
   const [vouched, setVouched] = useState(false);
   const receiver = picked?.address ?? null;
   const { name: receiverName } = useIdentity(receiver);
@@ -851,6 +932,22 @@ function StakingFlow({
     chainId: L2_CHAIN.id,
     query: { ...LIVE_READ, enabled: Boolean(transferring && bm && receiver) },
   });
+  // Authorizing: what the chain says now, so one already in place (set
+  // somewhere else, or a moment ago) isn't asked for again.
+  const authorizing = action.kind === "authorizeBonder";
+  const { data: bonderAuthorized, refetch: refetchAuthorized } =
+    useReadContract({
+      address: bm,
+      abi: bondingManager,
+      functionName: "isThirdPartyBonderAuthorized",
+      args: [
+        signer as `0x${string}`,
+        (authorizing ? action.bonder : zeroAddress) as `0x${string}`,
+      ],
+      chainId: L2_CHAIN.id,
+      query: { ...LIVE_READ, enabled: Boolean(authorizing && bm) },
+    });
+  const { name: bonderEns } = useIdentity(authorizing ? action.bonder : null);
   // LPT this wallet holds on Ethereum can't be delegated until it's bridged,
   // so the delegate form points to the bridge when there's some.
   const { bridge } = useBridge();
@@ -891,6 +988,11 @@ function StakingFlow({
     refetchBalance();
     refetchAllowance();
     refetchStatus();
+    if (authorizing) {
+      refetchAuthorized();
+      // The transfer this unblocks is checked again, not read from cache.
+      queryClient.invalidateQueries({ queryKey: ["simulateContract"] });
+    }
   };
 
   const isSafe = useIsSafe(signer);
@@ -947,13 +1049,17 @@ function StakingFlow({
         })
       : null;
   // Checked before signing: the protocol refuses some transfers outright.
+  // Before an amount is typed, the smallest one stands in for it, so a
+  // receiver that hasn't authorized this wallet shows as soon as it's picked.
+  // Asking the transfer itself, not isThirdPartyBonderAuthorized, means it
+  // only shows while the protocol enforces it.
   const simulation = useSimulateContract({
     address: bm,
     abi: bondingManager,
     functionName: "transferBond",
     args: [
       receiver as `0x${string}`,
-      amountWei,
+      amountWei || 1n,
       moveHints?.oldDelegate.prev ?? EMPTY_HINT.prev,
       moveHints?.oldDelegate.next ?? EMPTY_HINT.next,
       moveHints?.newDelegate.prev ?? EMPTY_HINT.prev,
@@ -962,7 +1068,7 @@ function StakingFlow({
     account: signer as `0x${string}`,
     chainId: L2_CHAIN.id,
     query: {
-      enabled: Boolean(transferring && bm && receiver && amountWei > 0n),
+      enabled: Boolean(transferring && bm && receiver),
     },
   });
 
@@ -999,6 +1105,11 @@ function StakingFlow({
   let run: () => Promise<void> = async () => {};
   let canRun = Boolean(bm && account);
   let successTitle = "Transaction confirmed";
+  // What the finished screen says and offers, when it isn't the portfolio.
+  let successBody: React.ReactNode = null;
+  let next: { label: string; action: StakingAction } | null = null;
+  // Nothing left to sign: the chain already has what this would set.
+  let alreadyDone = false;
 
   const needsApproval =
     action.kind === "delegate" &&
@@ -1416,15 +1527,29 @@ function StakingFlow({
     }
     case "transfer": {
       const max = bonded || action.staked;
+      const toLabel =
+        picked?.label ?? receivers.find((r) => r.address === receiver)?.label;
       const toName =
-        picked?.label ??
-        receiverName ??
-        (receiver ? shortAddress(receiver) : "");
+        toLabel ?? receiverName ?? (receiver ? shortAddress(receiver) : "");
       // Pending stake can't move yet; say so instead of the revert.
       const blocked =
-        simulation.error && !pendingDelegator
+        simulation.error && !pendingDelegator && amountWei > 0n
           ? transferBlocked(simulation.error, toName)
           : null;
+      // The receiver has to allow this wallet first: offered right here,
+      // and the transfer is picked back up once it's signed.
+      const unauthorized =
+        Boolean(receiver) &&
+        !pendingDelegator &&
+        isUnauthorizedBonder(simulation.error);
+      const authorize = () =>
+        open({
+          kind: "authorizeBonder",
+          account: receiver!,
+          bonder: signer,
+          authorized: true,
+          then: { ...action, account: signer, to: picked!, amount },
+        });
       const stakeWith = (stake: number, delegate: string) => (
         <>
           {formatLPT(stake)} with <OrchestratorName address={delegate} />
@@ -1481,7 +1606,7 @@ function StakingFlow({
               <div className="flex flex-col gap-1.5">
                 <div className="flex items-center gap-2.5 rounded-lg border border-hairline px-3 py-2.5">
                   <RecipientRow
-                    recipient={picked}
+                    recipient={{ ...picked, label: toLabel }}
                     status={status(picked)}
                     onClear={() => {
                       setPicked(null);
@@ -1515,7 +1640,18 @@ function StakingFlow({
             maxLabel="Delegated"
             autoFocus={false}
           />
-          {blocked ? (
+          {unauthorized ? (
+            <Notice tone="warning">
+              {unauthorizedBonderMessage(toName)}{" "}
+              <button
+                type="button"
+                onClick={authorize}
+                className="cursor-pointer font-medium text-foreground underline-offset-2 hover:underline"
+              >
+                Authorize from {toName}
+              </button>
+            </Notice>
+          ) : blocked ? (
             <Notice tone="warning">{blocked}</Notice>
           ) : landsWith && receiver ? (
             receiverFresh ? (
@@ -1567,6 +1703,69 @@ function StakingFlow({
           }
         }
         await tx.send(simulation.data!.request);
+      };
+      break;
+    }
+    case "authorizeBonder": {
+      const bonder = action.bonder.toLowerCase();
+      const bonderLabel = portfolio.find((a) => a.address === bonder)?.label;
+      const bonderName = bonderLabel ?? bonderEns ?? shortAddress(bonder);
+      const resume = action.then;
+      // Already as asked: nothing to sign.
+      const alreadySet =
+        bonderAuthorized != null && bonderAuthorized === action.authorized;
+      title = action.authorized ? "Authorize wallet" : "Remove authorization";
+      description = action.authorized
+        ? `Lets ${bonderName} transfer stake into this wallet. It can't move stake out or act for it. Only authorize a wallet you control.`
+        : `Stops ${bonderName} from transferring stake into this wallet. Stake already here isn't affected.`;
+      cta = action.authorized ? "Authorize" : "Remove";
+      successTitle = action.authorized
+        ? "Wallet authorized"
+        : "Authorization removed";
+      canRun = canRun && bonderAuthorized != null && !alreadySet;
+      alreadyDone = alreadySet;
+      successBody = action.authorized
+        ? resume
+          ? `${bonderName} can now transfer stake into this wallet. Switch back to ${bonderName} to finish the transfer.`
+          : `${bonderName} can now transfer stake into this wallet.`
+        : `${bonderName} can no longer transfer stake into this wallet.`;
+      if (resume) next = { label: "Continue transfer", action: resume };
+      body = (
+        <>
+          <div className="flex flex-col gap-1.5">
+            <div className="text-ui-caption text-muted-foreground">
+              {action.authorized ? "Wallet to authorize" : "Wallet to remove"}
+            </div>
+            <div className="rounded-lg border border-hairline p-3">
+              <Identity
+                address={bonder}
+                href={null}
+                size={26}
+                label={bonderLabel}
+              />
+            </div>
+            {/* The whole address, checksummed: a shortened one is easy to
+                imitate. */}
+            <div className="font-mono text-ui-caption break-all text-muted-foreground">
+              {getAddress(bonder)}
+            </div>
+          </div>
+          {alreadySet && (
+            <Notice>
+              {action.authorized
+                ? `${bonderName} is already authorized to transfer stake into this wallet.`
+                : `${bonderName} isn't authorized to transfer stake into this wallet.`}
+            </Notice>
+          )}
+        </>
+      );
+      run = async () => {
+        await tx.send({
+          address: bm!,
+          abi: bondingManager,
+          functionName: "setThirdPartyBonderAuthorization",
+          args: [bonder as `0x${string}`, action.authorized],
+        });
       };
       break;
     }
@@ -1675,16 +1874,11 @@ function StakingFlow({
                   secondary={destOrch ? terms(destOrch) : "Not active now"}
                 />
               </div>
-              {destOrch &&
-              protocol &&
-              destOrch.lastRewardRound !== protocol.currentRound ? (
-                // The pool's stake can't move until its orchestrator has
-                // called reward this round (ILLEGAL_CLAIM_EARNINGS).
+              {claimIsHeld ? (
+                // Held on this wallet's own orchestrator, not the pool's
+                // (see claimHeld).
                 <Notice tone="warning">
-                  This orchestrator hasn&apos;t called reward yet this round.
-                  The protocol holds claims from their pool until they do, so
-                  the pool doesn&apos;t miss this round&apos;s rewards. If
-                  claiming fails, try again later this round.
+                  {claimHeldMessage(ownDelegateName)}
                 </Notice>
               ) : destOrch ? (
                 <span className="text-ui-caption text-muted-foreground">
@@ -1724,21 +1918,29 @@ function StakingFlow({
       );
       run = async () => {
         const c = claim!;
-        await tx.send({
-          address: L2_MIGRATOR,
-          abi: l2Migrator,
-          functionName: "claimStake",
-          args: [
-            c.args.delegate,
-            c.args.stake,
-            c.args.fees,
-            c.args.proof,
-            // Only used without a pool: a pool's stake stays where it is.
-            (!pooled && hasStake && destination
-              ? destination
-              : zeroAddress) as Hex,
-          ],
-        });
+        try {
+          await tx.send({
+            address: L2_MIGRATOR,
+            abi: l2Migrator,
+            functionName: "claimStake",
+            args: [
+              c.args.delegate,
+              c.args.stake,
+              c.args.fees,
+              c.args.proof,
+              // Only used without a pool: a pool's stake stays where it is.
+              (!pooled && hasStake && destination
+                ? destination
+                : zeroAddress) as Hex,
+            ],
+          });
+        } catch (e) {
+          // Name the orchestrator it's waiting on: this wallet's own.
+          if (isClaimHeldError(e) && ownDelegate) {
+            throw new Error(claimHeldMessage(ownDelegateName));
+          }
+          throw e;
+        }
       };
       break;
     }
@@ -1785,6 +1987,12 @@ function StakingFlow({
   // Wait for the Safe check, so a proposal is never tracked as a transaction.
   canRun = canRun && isSafe !== undefined;
 
+  // Set or removed somewhere else, so the list it was opened from is stale.
+  useEffect(() => {
+    if (!alreadyDone) return;
+    queryClient.invalidateQueries({ queryKey: ["third-party-bonders"] });
+  }, [alreadyDone, queryClient]);
+
   useEffect(() => {
     if (tx.reverted || approveTx.reverted) setError(REVERTED);
   }, [tx.reverted, approveTx.reverted]);
@@ -1798,6 +2006,12 @@ function StakingFlow({
     };
     // One toast for the whole lifecycle: confirmed on-chain, then updated
     // once the subgraph has indexed the block and the views have refetched.
+    // An authorization changes nothing the portfolio shows.
+    if (authorizing) {
+      toast.success(successTitle, { action: view });
+      refreshWhenIndexed(queryClient, tx.block, [["third-party-bonders"]]);
+      return;
+    }
     // A claim is read on-chain, so it can refresh now.
     queryClient.invalidateQueries({ queryKey: ["migration-claim"] });
     const id = toast.loading(`${successTitle} · updating your portfolio…`, {
@@ -1844,6 +2058,13 @@ function StakingFlow({
             id={tx.hash ?? approveTx.hash}
             onExecuted={(block) => {
               refresh();
+              if (authorizing) {
+                refreshWhenIndexed(queryClient, block, [
+                  ["third-party-bonders"],
+                ]);
+                toast.success(successTitle);
+                return;
+              }
               refreshWhenIndexed(queryClient, block, [
                 ["portfolio"],
                 ["account-events"],
@@ -1856,6 +2077,8 @@ function StakingFlow({
           >
             {approveTx.proposed && !tx.proposed
               ? "Once your Safe's owners sign and execute the approval, open this again to finish."
+              : authorizing && action.then
+              ? "Once your Safe's owners sign and execute it, start the transfer again from the sending wallet."
               : undefined}
           </SafeProposed>
         ) : finished ? (
@@ -1864,8 +2087,8 @@ function StakingFlow({
               <Check className="size-6" />
             </span>
             <p className="text-ui-body text-muted-foreground">
-              Your portfolio updates automatically as soon as the network data
-              catches up, usually within a few seconds.
+              {successBody ??
+                "Your portfolio updates automatically as soon as the network data catches up, usually within a few seconds."}
             </p>
             {tx.hash && (
               <a
@@ -1895,7 +2118,20 @@ function StakingFlow({
         )}
       </DialogBody>
       <DialogFooter>
-        {finished || proposed ? (
+        {next && !proposed && (finished || alreadyDone) ? (
+          <>
+            <Button onClick={onDone} className="w-full sm:w-auto">
+              Done
+            </Button>
+            <Button
+              variant="primary"
+              onClick={() => open(next!.action)}
+              className="w-full sm:w-auto"
+            >
+              {next.label}
+            </Button>
+          </>
+        ) : finished || proposed || alreadyDone ? (
           <Button
             variant="primary"
             onClick={onDone}

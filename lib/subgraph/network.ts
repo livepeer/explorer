@@ -709,7 +709,16 @@ export type OrchestratorDetail = Orchestrator & {
     /** Delegator yield that round, % */
     yieldPct: number | null;
   }[];
-  delegatorList: { id: string; bondedAmount: number; startRound: number }[];
+  /** `totalStake` and `selfStake` to the wei, for showing them exactly. */
+  totalStakeWei: bigint;
+  selfStakeWei: bigint;
+  delegatorList: {
+    id: string;
+    bondedAmount: number;
+    /** `bondedAmount` to the wei. */
+    bondedWei: bigint;
+    startRound: number;
+  }[];
   lifetimeRewardCommission: number;
   lifetimeFeeCommission: number;
 };
@@ -849,18 +858,24 @@ export async function fetchOrchestrator(
       protocol.roundSeconds
     ),
     pools,
+    totalStakeWei: decimalToWei(data.transcoder.totalStake),
+    selfStakeWei: decimalToWei(data.transcoder.delegator?.bondedAmount),
     delegatorCount: delegators.length,
     // `bondedAmount` is only as fresh as each delegator's last claim; this is
     // the contract's current stake, less an orchestrator's own commission.
     delegatorList: delegators
       .map((d) => {
         const claimed = Number(d.lastClaimRound?.id ?? d.startRound);
-        const bonded = decimalToWei(d.bondedAmount);
+        const bondedWei = stakeAt(
+          history,
+          decimalToWei(d.bondedAmount),
+          claimed,
+          latestRound ?? claimed
+        );
         return {
           id: d.id,
-          bondedAmount: fromWei(
-            stakeAt(history, bonded, claimed, latestRound ?? claimed)
-          ),
+          bondedAmount: fromWei(bondedWei),
+          bondedWei,
           startRound: Number(d.startRound),
         };
       })

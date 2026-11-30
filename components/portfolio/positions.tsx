@@ -7,11 +7,12 @@ import {
   MoreHorizontal,
   Plus,
   Send,
+  ShieldCheck,
   Trash2,
   Wallet,
 } from "lucide-react";
 import Link from "next/link";
-import { Fragment } from "react";
+import { Fragment, useState } from "react";
 import { toast } from "sonner";
 import { useDisconnect } from "wagmi";
 
@@ -23,9 +24,11 @@ import {
   useIdentity,
 } from "@/components/identity";
 import { Card, EmptyState } from "@/components/page";
+import { AuthorizedWalletsDialog } from "@/components/staking/authorized-wallets";
 import { useStaking } from "@/components/staking/staking";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Exact } from "@/components/ui/exact";
 import {
   Menu,
   MenuContent,
@@ -35,7 +38,14 @@ import {
 } from "@/components/ui/misc";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/cn";
-import { formatETH, formatLPT, formatNumber, shortAddress } from "@/lib/format";
+import {
+  exactLPT,
+  formatETH,
+  formatLPT,
+  formatNumber,
+  shortAddress,
+} from "@/lib/format";
+import { useThirdPartyBonders } from "@/lib/hooks/queries";
 import { type PortfolioAccount, useAddresses } from "@/lib/hooks/watchlist";
 import type { Orchestrator } from "@/lib/subgraph/network";
 
@@ -43,6 +53,8 @@ export type Position = {
   account: PortfolioAccount;
   delegate: string | null;
   stake: number;
+  /** `stake` to the wei, for showing it exactly. */
+  stakeWei: bigint;
   fees: number;
   rewards30d: number;
   /** Rewards over 30 days as a delegator, without reward-cut commission. */
@@ -145,6 +157,11 @@ function RowActions({
   const { disconnect } = useDisconnect();
   const account = position.account;
   const saved = list.some((w) => w.address === account.address);
+  // Offered only once some wallet has been authorized.
+  const { data: bonders } = useThirdPartyBonders(
+    canManage ? account.address : null
+  );
+  const [showAuthorized, setShowAuthorized] = useState(false);
 
   // As in the sidebar's switcher: forgetting is undoable, so no confirm. A
   // connected wallet would be added straight back, so it's disconnected too.
@@ -168,97 +185,114 @@ function RowActions({
     );
   }
   return (
-    <Menu>
-      <MenuTrigger
-        render={
-          <Button variant="ghost" size="icon-sm" aria-label="Position actions">
-            <MoreHorizontal />
-          </Button>
-        }
+    <>
+      <AuthorizedWalletsDialog
+        account={account.address}
+        name={account.label}
+        open={showAuthorized}
+        onOpenChange={setShowAuthorized}
       />
-      <MenuContent>
-        {position.delegate && (
-          <MenuItem
-            onClick={() =>
-              open({
-                kind: "delegate",
-                to: position.delegate!,
-                account: position.account.address,
-              })
-            }
-          >
-            <Plus /> Delegate more
-          </MenuItem>
-        )}
-        <MenuItem
+      <Menu>
+        <MenuTrigger
           render={
-            <Link
-              href={`/orchestrators?move=1&account=${position.account.address}`}
-            />
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Position actions"
+            >
+              <MoreHorizontal />
+            </Button>
           }
-        >
-          <ArrowRightLeft /> Switch orchestrator
-        </MenuItem>
-        {canMove && (
-          <MenuItem
-            onClick={() =>
-              open({
-                kind: "transfer",
-                account: position.account.address,
-                delegate: position.delegate!,
-                staked: position.stake,
-              })
-            }
-          >
-            <Send /> Transfer stake
-          </MenuItem>
-        )}
-        {position.delegate && position.stake > 0 && (
-          <MenuItem
-            onClick={() =>
-              open({
-                kind: "undelegate",
-                account: position.account.address,
-                delegate: position.delegate!,
-                staked: position.stake,
-              })
-            }
-          >
-            <Minus /> Undelegate
-          </MenuItem>
-        )}
-        {position.fees >= DUST_ETH && (
-          <>
-            <MenuSeparator />
+        />
+        <MenuContent>
+          {position.delegate && (
             <MenuItem
               onClick={() =>
                 open({
-                  kind: "withdrawFees",
-                  amount: position.fees,
+                  kind: "delegate",
+                  to: position.delegate!,
                   account: position.account.address,
                 })
               }
             >
-              <Wallet /> Withdraw {formatETH(position.fees)}
+              <Plus /> Delegate more
             </MenuItem>
-          </>
-        )}
-        {saved && (
-          <>
-            <MenuSeparator />
+          )}
+          <MenuItem
+            render={
+              <Link
+                href={`/orchestrators?move=1&account=${position.account.address}`}
+              />
+            }
+          >
+            <ArrowRightLeft /> Switch orchestrator
+          </MenuItem>
+          {canMove && (
             <MenuItem
-              className="text-destructive [&_svg]:text-destructive"
-              onClick={removeAccount}
+              onClick={() =>
+                open({
+                  kind: "transfer",
+                  account: position.account.address,
+                  delegate: position.delegate!,
+                  staked: position.stake,
+                })
+              }
             >
-              <Trash2 />
-              {account.connected
-                ? "Disconnect and remove"
-                : "Remove from portfolio"}
+              <Send /> Transfer stake
             </MenuItem>
-          </>
-        )}
-      </MenuContent>
-    </Menu>
+          )}
+          {position.delegate && position.stake > 0 && (
+            <MenuItem
+              onClick={() =>
+                open({
+                  kind: "undelegate",
+                  account: position.account.address,
+                  delegate: position.delegate!,
+                  staked: position.stake,
+                })
+              }
+            >
+              <Minus /> Undelegate
+            </MenuItem>
+          )}
+          {position.fees >= DUST_ETH && (
+            <>
+              <MenuSeparator />
+              <MenuItem
+                onClick={() =>
+                  open({
+                    kind: "withdrawFees",
+                    amount: position.fees,
+                    account: position.account.address,
+                  })
+                }
+              >
+                <Wallet /> Withdraw {formatETH(position.fees)}
+              </MenuItem>
+            </>
+          )}
+          {(saved || Boolean(bonders?.length)) && <MenuSeparator />}
+          {Boolean(bonders?.length) && (
+            <MenuItem onClick={() => setShowAuthorized(true)}>
+              <ShieldCheck /> Manage authorized wallets
+            </MenuItem>
+          )}
+          {saved && (
+            <>
+              <MenuItem
+                className="text-destructive [&_svg]:text-destructive"
+                onClick={removeAccount}
+              >
+                <Trash2 />
+                {account.connected
+                  ? "Disconnect and remove"
+                  : "Remove from portfolio"}
+              </MenuItem>
+            </>
+          )}
+        </MenuContent>
+      </Menu>
+    </>
   );
 }
 
@@ -288,6 +322,7 @@ function PositionListRow({
 }) {
   const account = useIdentity(p.account.address);
   const delegate = useIdentity(p.delegate ?? undefined);
+  const stake = formatLPT(p.stake);
   const lead = showAccount
     ? {
         address: p.account.address,
@@ -349,7 +384,9 @@ function PositionListRow({
           lines, so the spacing reads even. */}
       <span className="flex shrink-0 flex-col items-end gap-0.5 text-right tabular-nums">
         <span className="text-ui-body font-medium whitespace-nowrap">
-          <Amount value={formatLPT(p.stake)} />
+          <Exact value={exactLPT(p.stakeWei, stake)}>
+            <Amount value={stake} />
+          </Exact>
         </span>
         <span className="text-ui-caption leading-[18px] whitespace-nowrap text-muted-foreground">
           {p.rewards30d > 0 ? (
@@ -462,6 +499,7 @@ export function Positions({
             {positions.map((p) => {
               const o = p.delegate ? orchestrators.get(p.delegate) : undefined;
               const weight = total > 0 ? (p.stake / total) * 100 : 0;
+              const stake = formatLPT(p.stake);
               return (
                 <tr
                   key={p.account.address}
@@ -509,7 +547,7 @@ export function Positions({
                   </td>
                   <td className="px-2.5 @min-[48rem]:px-3 py-2 text-right">
                     <div className="text-ui-body whitespace-nowrap tabular-nums">
-                      {formatLPT(p.stake)}
+                      <Exact value={exactLPT(p.stakeWei, stake)}>{stake}</Exact>
                     </div>
                     {showAccount && (
                       <div className="mt-0.5 text-ui-caption whitespace-nowrap text-muted-foreground">
