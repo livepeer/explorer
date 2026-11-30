@@ -1,9 +1,9 @@
 import { arbitrum, mainnet } from "viem/chains";
 
 /**
- * The Livepeer subgraph with the fields the portfolio needs: delegator
- * `shares`, per-round `DelegatorSnapshot`s, and cumulative reward/fee
- * factors on every pool (livepeer/subgraph#217).
+ * The Livepeer subgraph with the fields the portfolio needs: per-round
+ * `DelegatorSnapshot`s, and cumulative reward/fee factors on every pool
+ * (livepeer/subgraph#217).
  *
  * Served by The Graph's gateway with an API key, at the subgraph's id,
  * which follows its latest published version. To hold on one version

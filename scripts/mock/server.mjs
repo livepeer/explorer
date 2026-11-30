@@ -71,7 +71,6 @@ function shapeDelegator(d) {
     unbonded: d.unbonded,
     fees: d.fees,
     withdrawnFees: d.withdrawnFees,
-    shares: d.shares,
     startRound: d.startRound,
     lastClaimRound: ref(d.lastClaimRound),
     delegate: t
@@ -844,7 +843,6 @@ const resolvers = {
         delegator: { id: s.delegator },
         delegate: ref(s.delegate),
         round: { id: String(s.round) },
-        shares: s.shares,
         bondedAmount: s.bondedAmount,
         timestamp: s.timestamp,
       })),
@@ -857,6 +855,40 @@ const resolvers = {
       lastId,
     }).map((p) => shapePool(p, false)),
   }),
+
+  EarningsClaims: ({ ids, first, lastId }) => {
+    const set = new Set(lower(ids));
+    return {
+      earningsClaimedEvents: page(
+        f.earningsClaims.filter((c) => set.has(c.delegator)),
+        { first, lastId }
+      ).map((c) => ({
+        id: c.id,
+        delegator: { id: c.delegator },
+        delegate: { id: c.delegate },
+        round: { id: String(c.round) },
+        rewardTokens: c.rewardTokens,
+        fees: c.fees,
+        transaction: { blockNumber: String(c.round * 1000) },
+      })),
+    };
+  },
+
+  RewardCalls: ({ delegate, rounds, first, lastId }) => {
+    const set = new Set(rounds.map(Number));
+    return {
+      rewardEvents: page(
+        (f.pools.get(String(delegate).toLowerCase()) ?? [])
+          .filter((p) => p.rewardTokens != null && set.has(p.round))
+          .map((p) => ({
+            id: `${p.id}-0`,
+            round: { id: String(p.round) },
+            transaction: { blockNumber: String(p.round * 1000 + 500) },
+          })),
+        { first, lastId }
+      ),
+    };
+  },
 
   // One reward call per called pool, a few hours into its round.
   RewardTimes: ({ delegates, first, lastId }) => ({
@@ -981,8 +1013,8 @@ const resolvers = {
     ).map((d) => ({
       id: d.id,
       bondedAmount: d.bondedAmount,
-      shares: d.shares,
       startRound: d.startRound,
+      lastClaimRound: ref(d.lastClaimRound),
     })),
   }),
 

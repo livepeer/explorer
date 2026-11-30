@@ -1,4 +1,4 @@
-import { PoolHistory, PRECISE, type Snapshot } from "./compute";
+import type { Snapshot } from "./compute";
 
 /**
  * History before an LIP-73 claim.
@@ -13,15 +13,11 @@ import { PoolHistory, PRECISE, type Snapshot } from "./compute";
  * The pool keeps each share's value growing exactly with its
  * orchestrator's cumulative reward factor (claims take stake out in
  * proportion), so a delegator with snapshot stake S held, from the
- * migration until the claim,
- *
- *   shares = S · 10^27 / CRF[migration round]
- *
- * of that orchestrator's pool: what a snapshot at the migration with those
- * shares describes, so the usual reconstruction yields the rewards and
- * fees. Checked against real claims, the rebuilt stake matches what was
- * received to within about one round's reward (the claim can land before
- * that round's reward call).
+ * migration until the claim, a position of S bonded to that orchestrator in
+ * the migration round: what a snapshot at the migration describes, so the
+ * usual reconstruction yields the rewards and fees. Checked against real
+ * claims, the rebuilt stake matches what was received to within about one
+ * round's reward (the claim can land before that round's reward call).
  */
 
 export type StakeClaim = {
@@ -72,18 +68,12 @@ export function preClaimHistories(
  * the account's share of the pool until its real claim snapshot.
  */
 export function preClaimSnapshots(
-  histories: { claim: StakeClaim; migration: OrchestratorMigration }[],
-  pools: Map<string, PoolHistory>
+  histories: { claim: StakeClaim; migration: OrchestratorMigration }[]
 ): Snapshot[] {
-  return histories.map(({ claim, migration }) => {
-    const delegate = migration.l2Addr.toLowerCase();
-    const base = pools.get(delegate)?.at(migration.round)?.crf ?? PRECISE;
-    return {
-      account: claim.account.toLowerCase(),
-      delegate,
-      round: migration.round,
-      shares: (claim.stake * PRECISE) / base,
-      timestamp: migration.timestamp,
-    };
-  });
+  return histories.map(({ claim, migration }) => ({
+    account: claim.account.toLowerCase(),
+    delegate: migration.l2Addr.toLowerCase(),
+    round: migration.round,
+    bondedAmount: claim.stake,
+  }));
 }

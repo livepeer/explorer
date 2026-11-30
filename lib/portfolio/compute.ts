@@ -1,26 +1,42 @@
 /**
- * Portfolio reconstruction from the staging subgraph's cumulative factors.
+ * Portfolio reconstruction from the subgraph's cumulative factors, with the
+ * contract's own arithmetic (BondingManager on Arbitrum). Everything is in
+ * wei and every division rounds down, as PreciseMathUtils does:
  *
- * A delegator's claim on an orchestrator's pool is expressed in `shares`,
- * which only change on bond / unbond / rebond / transferBond. Every such
- * event writes a `DelegatorSnapshot`, so between snapshots shares are
- * constant and
+ *   percOf(a, n, d) = a · (n · 10^27 / d) / 10^27
  *
- *   stake[r]  = shares[r] · CRF_D[r] / 10^27
- *   reward[r] = shares[r-1] · (CRF_D[r] − CRF_D[r-1]) / 10^27
- *   fees[r]   = shares[r-1] · (CFF_D[r] − CFF_D[r-1]) / 10^27
+ * A delegator's position is the stake bonded at its last claim and the round
+ * of that claim, `start`. Until the next claim, with D the orchestrator it
+ * is bonded to and CRF_D / CFF_D that round's *final* factors,
  *
- * where D is the orchestrator the shares were delegated to. Rewards come
- * from factor *growth*, never from stake differences, so principal moves
- * (bond, unbond, and especially transferBond) are never misread as earnings.
- * Round r's reward is attributed to the shares held going into round r:
- * stake bonded during round r is not in that round's pool.
+ *   stake[r] = percOf(bonded, CRF_D[r], CRF_D[start])
+ *   fees owed by r = percOf(bonded, CFF_D[r] − CFF_D[start], CRF_D[start])
+ *
+ * which is what pendingStake() and pendingFees() return on-chain. Every
+ * bond, unbond, rebond and claim ends with a `DelegatorSnapshot` holding the
+ * new bonded amount. Deployments from before claims wrote one are covered
+ * too: the missing snapshot is rebuilt from the claim event, which says what
+ * the claim added to the bonded stake. See `withClaimSnapshots`.
+ *
+ * Round r's reward goes to the stake held going into round r (stake bonded
+ * during r is not in that round's pool): the growth from stake[r−1] to
+ * stake[r] of *that* position. Rewards come from factor growth, never from
+ * differences between positions, so principal moves (bond, unbond, and
+ * especially transferBond) are never misread as earnings.
+ *
+ * A claim made in round r before D's reward() call forfeits that reward: the
+ * delegator's stake restarts at r, whose final factor already includes it.
+ * Any bond, unbond or rebond claims first. The formula alone doesn't show
+ * this, so a claim is ordered against the reward call of the orchestrator
+ * claimed from (the old one on a switch) by block and log index, since
+ * timestamps can tie. Fees credited after a claim in the same round aren't
+ * paid either; the claim event says exactly what was.
  *
  * An orchestrator that delegates to itself additionally earns commission
  * (its reward cut, plus rewards on the commission it has staked) which sits
- * outside its shares until claimed. That is reconstructed per round and
- * reset on every claim — each of its snapshot rounds — mirroring
- * `Transcoder.pendingRewardCommission`.
+ * outside its bonded stake until claimed. Claiming never forfeits it: a
+ * claim bonds whatever is pending, and a reward call later that round simply
+ * starts the next balance, mirroring `Transcoder.pendingRewardCommission`.
  */
 
 export const PRECISE = 10n ** 27n;
@@ -42,12 +58,31 @@ export type Snapshot = {
   account: string;
   delegate: string | null;
   round: number;
-  shares: bigint;
-  /** Bonded stake right after the event, wei; tells a claim's timing. */
-  bondedAmount?: bigint;
-  /** Orders events within a round. */
-  timestamp?: number;
+  /** Bonded stake at the end of the round it was taken in, wei. */
+  bondedAmount: bigint;
 };
+
+/** Where an event sits on-chain. Timestamps tie on Arbitrum; this doesn't. */
+export type EventOrder = { block: number; logIndex: number };
+
+/**
+ * An EarningsClaimed event. The contract claims at most once per delegator
+ * per round, so (account, round) identifies it.
+ */
+export type EarningsClaim = {
+  account: string;
+  /** Orchestrator claimed from: the old one when the claim is a switch. */
+  delegate: string;
+  round: number;
+  order: EventOrder;
+  /** What the claim added to the bonded stake, wei. */
+  rewards: bigint;
+  /** Fees the claim paid, wei. */
+  fees: bigint;
+};
+
+/** A RewardEvent: an orchestrator calling reward() for a round. */
+export type RewardCall = { delegate: string; round: number; order: EventOrder };
 
 export type RoundPoint = {
   round: number;
@@ -58,7 +93,8 @@ export type RoundPoint = {
 export type AccountState = {
   id: string;
   delegate: string | null;
-  shares: bigint;
+  /** Bonded stake as of `lastClaimRound`, wei. */
+  bondedAmount: bigint;
   /** Claimed-but-unwithdrawn fees, wei. */
   fees: bigint;
   lastClaimRound: number;
@@ -152,67 +188,131 @@ export class PoolHistory {
 
 const toFloat = (wei: bigint) => Number(wei) / 1e18;
 
-type Holding = { shares: bigint; delegate: string | null };
+/** PreciseMathUtils.percOf: the fraction is rounded down before it's applied. */
+export const percOf = (amount: bigint, num: bigint, denom: bigint) =>
+  (amount * ((num * PRECISE) / denom)) / PRECISE;
 
-/** Shares held at the end of each round, from ascending snapshots. */
-/** Snapshots in event order: by round, then by time within it. */
-const byEventOrder = (a: Snapshot, b: Snapshot) =>
-  a.round - b.round || (a.timestamp ?? 0) - (b.timestamp ?? 0);
+/**
+ * An orchestrator's final factors for a round. Missing pools carry the last
+ * one forward. Before its first pool (or for an orchestrator that has never
+ * had one) the reward factor is 1.0, as the contract takes an unset one to
+ * be, not 0: otherwise its first active round would count the whole stake
+ * as rewards.
+ */
+export const rewardFactor = (pools: PoolHistory | undefined, round: number) =>
+  pools?.at(round)?.crf || PRECISE;
+const feeFactor = (pools: PoolHistory | undefined, round: number) =>
+  pools?.at(round)?.cff ?? 0n;
 
-function holdingsLookup(snapshots: Snapshot[]) {
-  const sorted = [...snapshots].sort(byEventOrder);
-  return (round: number): Holding | null => {
-    let found: Holding | null = null;
+/** Stake bonded at round `start`, with rewards through round `round`. */
+export const stakeAt = (
+  pools: PoolHistory | undefined,
+  bonded: bigint,
+  start: number,
+  round: number
+) => percOf(bonded, rewardFactor(pools, round), rewardFactor(pools, start));
+
+/** Fees owed on stake bonded at round `start`, through round `round`. */
+export const feesAt = (
+  pools: PoolHistory | undefined,
+  bonded: bigint,
+  start: number,
+  round: number
+) => {
+  const growth = feeFactor(pools, round) - feeFactor(pools, start);
+  return growth > 0n ? percOf(bonded, growth, rewardFactor(pools, start)) : 0n;
+};
+
+const isBefore = (a: EventOrder, b: EventOrder) =>
+  a.block !== b.block ? a.block < b.block : a.logIndex < b.logIndex;
+
+const callKey = (delegate: string, round: number) =>
+  `${delegate.toLowerCase()}:${round}`;
+
+/**
+ * One account's snapshots by round, with any a claim should have left but
+ * the deployment didn't write. A claim on its own changes nothing but the
+ * bonded amount, by exactly what its event reports.
+ */
+function withClaimSnapshots(
+  snapshots: Snapshot[],
+  claims: EarningsClaim[]
+): Snapshot[] {
+  const recorded = new Map(snapshots.map((s) => [s.round, s]));
+  const claimed = new Map(claims.map((c) => [c.round, c]));
+  const rounds = [...new Set([...recorded.keys(), ...claimed.keys()])].sort(
+    (a, b) => a - b
+  );
+  const out: Snapshot[] = [];
+  for (const round of rounds) {
+    const snapshot = recorded.get(round);
+    if (snapshot) {
+      out.push(snapshot);
+      continue;
+    }
+    const claim = claimed.get(round)!;
+    const held = out[out.length - 1];
+    if (held?.delegate !== claim.delegate) continue;
+    out.push({
+      account: held.account,
+      delegate: held.delegate,
+      round,
+      bondedAmount: held.bondedAmount + claim.rewards,
+    });
+  }
+  return out;
+}
+
+/** The position at the end of each round, from ascending snapshots. */
+function holdingsLookup(sorted: Snapshot[]) {
+  return (round: number): Snapshot | null => {
+    let found: Snapshot | null = null;
     for (const s of sorted) {
-      if (s.round <= round) found = { shares: s.shares, delegate: s.delegate };
+      if (s.round <= round) found = s;
       else break;
     }
     return found;
   };
 }
 
-/**
- * Whether a claim landed after its round's reward call: its bonded stake is
- * then worth exactly its shares at the round's final reward factor (to
- * rounding). Before the call, the factor was still the previous round's.
- */
-function claimedAfterReward(claim: Snapshot, roundCrf: bigint) {
-  if (claim.bondedAmount == null || roundCrf === 0n) return false;
-  const atRound = (claim.shares * roundCrf) / PRECISE;
-  const diff =
-    claim.bondedAmount > atRound
-      ? claim.bondedAmount - atRound
-      : atRound - claim.bondedAmount;
-  return diff <= 1_000n;
-}
-
 export function computeAccount({
   account,
   snapshots,
+  claims = [],
+  rewardCalls = [],
   pools,
   rounds,
 }: {
   account: AccountState;
   snapshots: Snapshot[];
+  claims?: EarningsClaim[];
+  rewardCalls?: RewardCall[];
   pools: Map<string, PoolHistory>;
   rounds: RoundPoint[];
 }): AccountResult {
   const id = account.id.toLowerCase();
-  const own = snapshots
-    .filter((s) => s.account.toLowerCase() === id)
-    .sort(byEventOrder);
-  const holdingAt = holdingsLookup(own);
-  // Any bond, unbond or claim settles earnings; the round's last one wins.
-  const claimAt = new Map(own.map((s) => [s.round, s]));
-
-  // Before an orchestrator's first pool its factor is the base, 1.0 (as
-  // the subgraph's latestCumulativeRewardFactor starts), not 0: otherwise
-  // its first active round would count the whole stake as rewards.
-  const crf = (d: string, r: number) => pools.get(d)?.at(r)?.crf ?? PRECISE;
-  const cff = (d: string, r: number) => pools.get(d)?.at(r)?.cff ?? 0n;
+  const ownClaims = claims.filter((c) => c.account.toLowerCase() === id);
+  const claimAt = new Map(ownClaims.map((c) => [c.round, c]));
+  const holdingAt = holdingsLookup(
+    withClaimSnapshots(
+      snapshots.filter((s) => s.account.toLowerCase() === id),
+      ownClaims
+    )
+  );
+  const callAt = new Map(
+    rewardCalls.map((c) => [callKey(c.delegate, c.round), c.order])
+  );
+  // With no reward call to be found, none came before the claim.
+  const claimedBeforeReward = (c: EarningsClaim) => {
+    const call = callAt.get(callKey(c.delegate, c.round));
+    return !call || isBefore(c.order, call);
+  };
 
   const series: SeriesPoint[] = [];
-  let commission = 0n; // unclaimed reward commission (self-delegated only)
+  // Unclaimed commission (self-delegated only). `feeCommission` includes the
+  // fees earned by staked commission, like `pendingFeeCommission`.
+  let commission = 0n;
+  let feeCommission = 0n;
 
   const ordered = [...rounds].sort((a, b) => a.round - b.round);
   for (const { round: r, ts, totalActiveStake } of ordered) {
@@ -224,45 +324,97 @@ export function computeAccount({
     let feeCutWei = 0n;
     let feeWei = 0n;
 
-    if (prev?.delegate && prev.shares > 0n) {
-      const d = prev.delegate;
-      const dCrf = crf(d, r) - crf(d, r - 1);
-      const dCff = cff(d, r) - cff(d, r - 1);
-      if (dCrf > 0n) rewardWei += (prev.shares * dCrf) / PRECISE;
-      if (dCff > 0n) feeWei += (prev.shares * dCff) / PRECISE;
+    // A claim only says something about the position it settled. One from
+    // another orchestrator's pool would mix their factors.
+    const event = claimAt.get(r);
+    const claim =
+      event && event.delegate === prev?.delegate ? event : undefined;
+    const beforeReward = claim != null && claimedBeforeReward(claim);
+
+    // Commission for an orchestrator bonded to itself. Its own claims move
+    // it into bonded stake; nobody else's claim, and no snapshot, does.
+    const selfClaim = claim?.delegate === id;
+    const selfDelegated = now?.delegate === id || prev?.delegate === id;
+    const ownPool = selfDelegated ? pools.get(id)?.exact(r) : undefined;
+
+    // Through the previous round, for splitting a self-claim's fees below.
+    const feeCommissionBefore = feeCommission;
+    if (selfClaim && beforeReward) commission = 0n;
+    // What was staked through the round: its own reward adds to the next.
+    const stakedCommission = commission;
+    if (ownPool?.rewardTokens && ownPool.rewardTokens > 0n) {
+      const cut = (ownPool.rewardTokens * ownPool.rewardCut) / PPM;
+      const onStaked =
+        ownPool.totalStake > 0n
+          ? percOf(
+              ownPool.rewardTokens - cut,
+              stakedCommission,
+              ownPool.totalStake
+            )
+          : 0n;
+      commission += cut + onStaked;
+      rewardWei += cut + onStaked;
+      cutWei += cut;
+    }
+    // Claimed after the reward call, so that round's commission went too.
+    if (selfClaim && !beforeReward) commission = 0n;
+
+    let feeCommissionRound = 0n;
+    if (ownPool && ownPool.fees > 0n) {
+      const toDelegators = (ownPool.fees * ownPool.feeShare) / PPM;
+      const cut = ownPool.fees - toDelegators;
+      feeWei += cut;
+      feeCutWei += cut;
+      feeCommissionRound =
+        cut +
+        (ownPool.totalStake > 0n
+          ? percOf(toDelegators, stakedCommission, ownPool.totalStake)
+          : 0n);
+      feeCommission += feeCommissionRound;
     }
 
-    // Commission for an orchestrator bonded to itself.
-    const selfDelegated = now?.delegate === id || prev?.delegate === id;
-    const claim = claimAt.get(r);
-    if (claim) commission = 0n;
-    if (selfDelegated) {
-      const pool = pools.get(id)?.exact(r);
-      if (pool?.rewardTokens && pool.rewardTokens > 0n) {
-        const cut = (pool.rewardTokens * pool.rewardCut) / PPM;
-        const toDelegators = pool.rewardTokens - cut;
-        const onStaked =
-          pool.totalStake > 0n
-            ? (toDelegators * commission) / pool.totalStake
-            : 0n;
-        // A claim after this round's reward call already moved the
-        // commission into bonded stake; only one before it leaves it pending.
-        if (!(claim && claimedAfterReward(claim, crf(id, r)))) {
-          commission += cut + onStaked;
+    if (prev?.delegate && prev.bondedAmount > 0n) {
+      const pool = pools.get(prev.delegate);
+      const { bondedAmount, round: start } = prev;
+      const grown =
+        stakeAt(pool, bondedAmount, start, r) -
+        stakeAt(pool, bondedAmount, start, r - 1);
+      if (grown > 0n && !beforeReward) rewardWei += grown;
+
+      const owedBefore = feesAt(pool, bondedAmount, start, r - 1);
+      const owed = feesAt(pool, bondedAmount, start, r) - owedBefore;
+      if (!claim) {
+        if (owed > 0n) feeWei += owed;
+      } else if (!selfClaim) {
+        // What the claim paid, less what earlier rounds were shown earning.
+        const paid = claim.fees - owedBefore;
+        if (paid > 0n) feeWei += paid;
+      } else {
+        // A self-claim pays own fees and commission as one sum. Both accrue
+        // on the same tickets, so what it paid beyond the previous round's
+        // balance says how much of this round's fees came before it. The own
+        // part of the rest is forfeited; the commission stays pending.
+        const accrued = owed + feeCommissionRound;
+        let paid = claim.fees - owedBefore - feeCommissionBefore;
+        if (paid < 0n) paid = 0n;
+        if (paid > accrued) paid = accrued;
+        feeCommission = 0n;
+        if (accrued > 0n) {
+          feeWei += (owed * paid) / accrued;
+          feeCommission =
+            feeCommissionRound - (feeCommissionRound * paid) / accrued;
         }
-        rewardWei += cut + onStaked;
-        cutWei += cut;
-      }
-      if (pool && pool.fees > 0n) {
-        const feeCut = (pool.fees * (PPM - pool.feeShare)) / PPM;
-        feeWei += feeCut;
-        feeCutWei += feeCut;
       }
     }
 
     let stakeWei = 0n;
-    if (now?.delegate && now.shares > 0n) {
-      stakeWei = (now.shares * crf(now.delegate, r)) / PRECISE;
+    if (now?.delegate) {
+      stakeWei = stakeAt(
+        pools.get(now.delegate),
+        now.bondedAmount,
+        now.round,
+        r
+      );
     }
     if (now?.delegate === id) stakeWei += commission;
 
@@ -286,19 +438,14 @@ export function computeAccount({
   let pendingStake = 0n;
   let pendingFees = account.fees;
   const d = account.delegate?.toLowerCase() ?? null;
-  const history = d ? pools.get(d) : undefined;
-  if (d && account.shares > 0n) {
-    const latest = history?.latest();
-    if (latest) {
-      pendingStake = (account.shares * latest.crf) / PRECISE;
-      const claimed = history!.at(account.lastClaimRound)?.cff ?? 0n;
-      const dCff = latest.cff - claimed;
-      if (dCff > 0n) pendingFees += (account.shares * dCff) / PRECISE;
-    } else {
-      // Delegated to an orchestrator that's never been active: no pools,
-      // so nothing earned yet and the stake is just its shares.
-      pendingStake = account.shares;
-    }
+  if (d) {
+    const history = pools.get(d);
+    const { bondedAmount, lastClaimRound } = account;
+    // No pools at all: the orchestrator has never been active, so nothing
+    // has been earned and the stake is just what was bonded.
+    const latest = history?.latest()?.round ?? lastClaimRound;
+    pendingStake = stakeAt(history, bondedAmount, lastClaimRound, latest);
+    pendingFees += feesAt(history, bondedAmount, lastClaimRound, latest);
   }
   if (d === id) {
     pendingStake += account.pendingRewardCommission ?? 0n;
@@ -340,6 +487,8 @@ export function mergeSeries(
 export function computePortfolio(input: {
   accounts: AccountState[];
   snapshots: Snapshot[];
+  claims?: EarningsClaim[];
+  rewardCalls?: RewardCall[];
   pools: Map<string, PoolHistory>;
   rounds: RoundPoint[];
 }): PortfolioResult {
