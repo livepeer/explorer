@@ -675,6 +675,62 @@ describe("fees around a claim", () => {
     expect(series[2].fees).toBeCloseTo(0.5005, 12);
   });
 
+  describe("a self-claim with commission staked", () => {
+    // 1 LPT of commission from round 11. Round 12's 1 ETH, half of it kept,
+    // pays 0.5 as fee cut, 0.05 on the 100 LPT and 0.0005 on the commission.
+    const history = new PoolHistory([
+      pool(10, 1),
+      pool(11, 1, {
+        rewardTokens: lpt(10),
+        rewardCut: 100_000n,
+        totalStake: lpt(1000),
+      }),
+      pool(12, 1, {
+        cff: PRECISE / 2000n,
+        fees: E18,
+        feeShare: 500_000n,
+        totalStake: lpt(1000),
+      }),
+    ]);
+    const feesIn12 = (paid: number, claimBlock: number) =>
+      computeAccount({
+        account: {
+          id: D,
+          delegate: D,
+          bondedAmount: lpt(101),
+          fees: 0n,
+          lastClaimRound: 12,
+        },
+        snapshots: [
+          { account: D, delegate: D, round: 10, bondedAmount: lpt(100) },
+          { account: D, delegate: D, round: 12, bondedAmount: lpt(101) },
+        ],
+        claims: [
+          claimed({
+            account: D,
+            round: 12,
+            order: at(claimBlock),
+            rewards: lpt(1),
+            fees: lpt(paid),
+          }),
+        ],
+        rewardCalls: [{ delegate: D, round: 12, order: at(1200) }],
+        pools: new Map([[D, history]]),
+        rounds: rounds(10, 12),
+      }).series[2].fees;
+
+    it("keeps what the commission earned before a claim ahead of the reward call", () => {
+      expect(feesIn12(0.5505, 1199)).toBeCloseTo(0.5505, 12);
+      // Half the fees came first; the rest earns only the fee cut.
+      expect(feesIn12(0.27525, 1199)).toBeCloseTo(0.52525, 12);
+      expect(feesIn12(0, 1199)).toBeCloseTo(0.5, 12);
+    });
+
+    it("keeps earning on it after a claim that follows the reward call", () => {
+      expect(feesIn12(0.27525, 1201)).toBeCloseTo(0.5255, 12);
+    });
+  });
+
   it("discounts fees by the factor the stake was bonded at", () => {
     const history = new PoolHistory([
       pool(10, 2, { cff: milli }),

@@ -339,6 +339,8 @@ export function computeAccount({
 
     // Through the previous round, for splitting a self-claim's fees below.
     const feeCommissionBefore = feeCommission;
+    // Fees before a claim are still earned on the commission it bonds.
+    const feeBasis = commission;
     if (selfClaim && beforeReward) commission = 0n;
     // What was staked through the round: its own reward adds to the next.
     const stakedCommission = commission;
@@ -359,18 +361,19 @@ export function computeAccount({
     // Claimed after the reward call, so that round's commission went too.
     if (selfClaim && !beforeReward) commission = 0n;
 
-    let feeCommissionRound = 0n;
+    let feeCut = 0n;
+    let stakedFees = 0n; // earned by the staked commission
     if (ownPool && ownPool.fees > 0n) {
       const toDelegators = (ownPool.fees * ownPool.feeShare) / PPM;
-      const cut = ownPool.fees - toDelegators;
-      feeCutWei += cut;
-      feeCommissionRound =
-        cut +
-        (ownPool.totalStake > 0n
-          ? percOf(toDelegators, stakedCommission, ownPool.totalStake)
-          : 0n);
-      feeCommission += feeCommissionRound;
-      feeWei += feeCommissionRound;
+      feeCut = ownPool.fees - toDelegators;
+      if (ownPool.totalStake > 0n)
+        stakedFees = percOf(toDelegators, feeBasis, ownPool.totalStake);
+      feeWei += feeCut;
+      feeCutWei += feeCut;
+      if (!selfClaim) {
+        feeWei += stakedFees;
+        feeCommission += feeCut + stakedFees;
+      }
     }
 
     if (prev?.delegate && prev.bondedAmount > 0n) {
@@ -392,18 +395,24 @@ export function computeAccount({
       } else {
         // A self-claim pays own fees and commission as one sum. Both accrue
         // on the same tickets, so what it paid beyond the previous round's
-        // balance says how much of this round's fees came before it. The own
-        // part of the rest is forfeited; the commission stays pending.
-        const accrued = owed + feeCommissionRound;
+        // balance says how much of this round's fees came before it. Of the
+        // rest, the own part is forfeited and the fee cut stays pending.
+        // Staked commission keeps earning after the claim only if the round's
+        // reward call had already fixed what was staked.
+        const accrued = owed + feeCut + stakedFees;
         let paid = claim.fees - owedBefore - feeCommissionBefore;
         if (paid < 0n) paid = 0n;
         if (paid > accrued) paid = accrued;
-        feeCommission = 0n;
-        if (accrued > 0n) {
-          feeWei += (owed * paid) / accrued;
-          feeCommission =
-            feeCommissionRound - (feeCommissionRound * paid) / accrued;
-        }
+        const beforeClaim = (fees: bigint) =>
+          accrued > 0n ? (fees * paid) / accrued : 0n;
+        const stakedEarned = beforeReward
+          ? beforeClaim(stakedFees)
+          : stakedFees;
+        feeWei += beforeClaim(owed) + stakedEarned;
+        feeCommission =
+          feeCut -
+          beforeClaim(feeCut) +
+          (stakedEarned - beforeClaim(stakedFees));
       }
     }
 
