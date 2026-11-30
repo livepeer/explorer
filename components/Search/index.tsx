@@ -12,44 +12,20 @@ import {
 } from "@livepeer/design-system";
 import { ArrowRightIcon, MagnifyingGlassIcon } from "@radix-ui/react-icons";
 import { formatAddress } from "@utils/web3";
-import Fuse from "fuse.js";
 import { useAllEnsData } from "hooks";
 import { useMemo, useState } from "react";
+
+import { createAccountSearch, searchAccounts } from "./searchAccounts";
 
 const Index = ({ css = {}, ...props }) => {
   const [search, setSearch] = useState("");
   const accounts = useAllEnsData();
 
-  const fuse = useMemo(
-    () =>
-      new Fuse(accounts, {
-        keys: [
-          "id",
-          "name",
-          {
-            name: "twitter",
-            weight: 0.5,
-          },
-          {
-            name: "github",
-            weight: 0.5,
-          },
-          {
-            name: "url",
-            weight: 0.5,
-          },
-          {
-            name: "description",
-            weight: 0.2,
-          },
-        ],
-      }),
-    [accounts]
-  );
+  const fuse = useMemo(() => createAccountSearch(accounts), [accounts]);
 
   const searchMapping = useMemo(
-    () => (search ? fuse.search(search, { limit: 15 }) : []),
-    [fuse, search]
+    () => searchAccounts(accounts, fuse, search),
+    [accounts, fuse, search]
   );
 
   return (
@@ -156,9 +132,9 @@ const Index = ({ css = {}, ...props }) => {
             </Flex>
           ) : (
             searchMapping
-              .filter((e) => e.item.id)
-              .map((result) => (
-                <A key={result.item.id} href={`/accounts/${result.item.id}`}>
+              .filter((account) => account.id)
+              .map((account) => (
+                <A key={account.id} href={`/accounts/${account.id}`}>
                   <Flex
                     css={{
                       cursor: "pointer",
@@ -183,11 +159,9 @@ const Index = ({ css = {}, ...props }) => {
                   >
                     <Flex>
                       <Text>
-                        {result.item.name
-                          ? `${result.item.name} (${formatAddress(
-                              result.item.id
-                            )})`
-                          : formatAddress(result.item.id, 8, 6)}
+                        {account.name
+                          ? `${account.name} (${formatAddress(account.id)})`
+                          : formatAddress(account.id, 8, 6)}
                       </Text>
                     </Flex>
                     <Box as={ArrowRightIcon} />
