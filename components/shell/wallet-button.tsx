@@ -11,6 +11,7 @@ import {
   LogOut,
   MoreHorizontal,
   Pencil,
+  ShieldCheck,
   Trash2,
   Wallet,
 } from "lucide-react";
@@ -24,6 +25,7 @@ import {
   AddAddressDialog,
   RenameAddressDialog,
 } from "@/components/portfolio/addresses";
+import { AuthorizedWalletsDialog } from "@/components/staking/authorized-wallets";
 import { Button } from "@/components/ui/button";
 import {
   Menu,
@@ -38,7 +40,7 @@ import {
 import { cn } from "@/lib/cn";
 import { formatLPT, fromWei, shortAddress } from "@/lib/format";
 import { useConnectWallet } from "@/lib/hooks/connect";
-import { usePortfolio } from "@/lib/hooks/queries";
+import { usePortfolio, useThirdPartyBonders } from "@/lib/hooks/queries";
 import {
   type PortfolioAccount,
   useAddresses,
@@ -84,6 +86,56 @@ function AllWalletsIcon({ size }: { size: number }) {
   );
 }
 
+/** What can be done with one wallet, in a submenu beside it. */
+function AccountActions({
+  account: a,
+  onCopy,
+  onRename,
+  onManageAuthorized,
+  onRemove,
+}: {
+  account: PortfolioAccount;
+  onCopy: () => void;
+  onRename: () => void;
+  onManageAuthorized: () => void;
+  onRemove: () => void;
+}) {
+  // Here as well as on a position, which a wallet with nothing delegated
+  // doesn't have. Read before the submenu opens, so it doesn't shift.
+  const { data: bonders } = useThirdPartyBonders(a.address);
+  return (
+    <MenuSub>
+      <MenuSubTrigger
+        aria-label={`Actions for ${a.label ?? a.address}`}
+        className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none hover:text-foreground data-highlighted:bg-hover data-popup-open:bg-hover data-popup-open:text-foreground"
+      >
+        <MoreHorizontal className="size-4" />
+      </MenuSubTrigger>
+      <MenuSubContent>
+        <MenuItem onClick={onCopy}>
+          <Copy /> Copy address
+        </MenuItem>
+        <MenuItem onClick={onRename}>
+          <Pencil /> Rename…
+        </MenuItem>
+        {Boolean(bonders?.length) && (
+          <MenuItem onClick={onManageAuthorized}>
+            <ShieldCheck /> Manage authorized wallets
+          </MenuItem>
+        )}
+        <MenuSeparator />
+        <MenuItem
+          className="text-destructive [&_svg]:text-destructive"
+          onClick={onRemove}
+        >
+          <Trash2 />
+          {a.connected ? "Disconnect and remove" : "Remove"}
+        </MenuItem>
+      </MenuSubContent>
+    </MenuSub>
+  );
+}
+
 const lpt = (v: number | null) =>
   v == null ? "…" : formatLPT(v, { compact: true });
 
@@ -109,6 +161,8 @@ function PortfolioSwitcher({
   const { data } = usePortfolio(addresses);
   const [adding, setAdding] = useState(false);
   const [renaming, setRenaming] = useState<PortfolioAccount | null>(null);
+  const [managing, setManaging] = useState<PortfolioAccount | null>(null);
+  const [showManaging, setShowManaging] = useState(false);
   const { add, remove } = useAddresses();
 
   const copy = async (address: string) => {
@@ -228,30 +282,16 @@ function PortfolioSwitcher({
                   <Check className="text-green-bright!" />
                 )}
               </MenuItem>
-              <MenuSub>
-                <MenuSubTrigger
-                  aria-label={`Actions for ${a.label ?? a.address}`}
-                  className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none hover:text-foreground data-highlighted:bg-hover data-popup-open:bg-hover data-popup-open:text-foreground"
-                >
-                  <MoreHorizontal className="size-4" />
-                </MenuSubTrigger>
-                <MenuSubContent>
-                  <MenuItem onClick={() => copy(a.address)}>
-                    <Copy /> Copy address
-                  </MenuItem>
-                  <MenuItem onClick={() => setRenaming(a)}>
-                    <Pencil /> Rename…
-                  </MenuItem>
-                  <MenuSeparator />
-                  <MenuItem
-                    className="text-destructive [&_svg]:text-destructive"
-                    onClick={() => removeAccount(a)}
-                  >
-                    <Trash2 />
-                    {a.connected ? "Disconnect and remove" : "Remove"}
-                  </MenuItem>
-                </MenuSubContent>
-              </MenuSub>
+              <AccountActions
+                account={a}
+                onCopy={() => copy(a.address)}
+                onRename={() => setRenaming(a)}
+                onManageAuthorized={() => {
+                  setManaging(a);
+                  setShowManaging(true);
+                }}
+                onRemove={() => removeAccount(a)}
+              />
             </div>
           ))}
           <MenuSeparator />
@@ -286,6 +326,14 @@ function PortfolioSwitcher({
         account={renaming}
         onOpenChange={(o) => !o && setRenaming(null)}
       />
+      {managing && (
+        <AuthorizedWalletsDialog
+          account={managing.address}
+          name={managing.label}
+          open={showManaging}
+          onOpenChange={setShowManaging}
+        />
+      )}
     </>
   );
 }

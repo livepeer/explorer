@@ -10,13 +10,15 @@ import {
   MoreHorizontal,
   Plus,
   Send,
+  ShieldCheck,
 } from "lucide-react";
 import Link from "next/link";
-import { Fragment, useMemo } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { useReadContract } from "wagmi";
 
 import { useBridge } from "@/components/bridge/context";
 import { Avatar, useIdentity } from "@/components/identity";
+import { AuthorizedWalletsDialog } from "@/components/staking/authorized-wallets";
 import { useStaking } from "@/components/staking/staking";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -32,6 +34,7 @@ import { useL1Lpt } from "@/lib/bridge/withdrawals";
 import { cn } from "@/lib/cn";
 import { L2_CHAIN } from "@/lib/config";
 import { formatToken, fromWei } from "@/lib/format";
+import { useThirdPartyBonders } from "@/lib/hooks/queries";
 import { useProtocolContract } from "@/lib/staking/contracts";
 
 import type { Position } from "./positions";
@@ -75,6 +78,9 @@ function DelegationActions({
   // Any stake can be undelegated or transferred, even a leftover, to clear
   // it out.
   const staked = p.stake > 0;
+  // Offered only once some wallet has been authorized.
+  const { data: bonders } = useThirdPartyBonders(account);
+  const [showAuthorized, setShowAuthorized] = useState(false);
   return (
     <div className="flex items-center gap-2">
       <Button
@@ -126,8 +132,22 @@ function DelegationActions({
               <Send /> Transfer stake
             </MenuItem>
           )}
+          {Boolean(bonders?.length) && (
+            <>
+              <MenuSeparator />
+              <MenuItem onClick={() => setShowAuthorized(true)}>
+                <ShieldCheck /> Manage authorized wallets
+              </MenuItem>
+            </>
+          )}
         </MenuContent>
       </Menu>
+      <AuthorizedWalletsDialog
+        account={account}
+        name={p.account.label}
+        open={showAuthorized}
+        onOpenChange={setShowAuthorized}
+      />
     </div>
   );
 }

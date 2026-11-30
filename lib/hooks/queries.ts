@@ -10,6 +10,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { calculateParticipation } from "@/lib/governance/participation";
 import { pricesAt } from "@/lib/prices/client";
+import { fetchThirdPartyBonders } from "@/lib/subgraph/authorizations";
 import {
   fetchGateway,
   fetchGatewayPayouts,
@@ -64,6 +65,17 @@ export function usePortfolio(addresses: string[]) {
     enabled: key.length > 0,
     staleTime: 5 * MINUTE,
     placeholderData: keepPreviousData,
+  });
+}
+
+/** The wallets `address` lets transfer stake into it. */
+export function useThirdPartyBonders(address: string | null | undefined) {
+  const account = address?.toLowerCase();
+  return useQuery({
+    queryKey: ["third-party-bonders", account],
+    queryFn: () => fetchThirdPartyBonders(account!),
+    enabled: Boolean(account),
+    staleTime: 5 * MINUTE,
   });
 }
 
@@ -293,6 +305,8 @@ export function useGovernance() {
     queryKey: ["governance"],
     queryFn: fetchGovernance,
     staleTime: 5 * MINUTE,
+    // The nav count stays mounted: pick up votes that open during a visit.
+    refetchInterval: 5 * MINUTE,
   });
 }
 

@@ -7,11 +7,12 @@ import {
   MoreHorizontal,
   Plus,
   Send,
+  ShieldCheck,
   Trash2,
   Wallet,
 } from "lucide-react";
 import Link from "next/link";
-import { Fragment } from "react";
+import { Fragment, useState } from "react";
 import { toast } from "sonner";
 import { useDisconnect } from "wagmi";
 
@@ -23,6 +24,7 @@ import {
   useIdentity,
 } from "@/components/identity";
 import { Card, EmptyState } from "@/components/page";
+import { AuthorizedWalletsDialog } from "@/components/staking/authorized-wallets";
 import { useStaking } from "@/components/staking/staking";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -43,6 +45,7 @@ import {
   formatNumber,
   shortAddress,
 } from "@/lib/format";
+import { useThirdPartyBonders } from "@/lib/hooks/queries";
 import { type PortfolioAccount, useAddresses } from "@/lib/hooks/watchlist";
 import type { Orchestrator } from "@/lib/subgraph/network";
 
@@ -154,6 +157,11 @@ function RowActions({
   const { disconnect } = useDisconnect();
   const account = position.account;
   const saved = list.some((w) => w.address === account.address);
+  // Offered only once some wallet has been authorized.
+  const { data: bonders } = useThirdPartyBonders(
+    canManage ? account.address : null
+  );
+  const [showAuthorized, setShowAuthorized] = useState(false);
 
   // As in the sidebar's switcher: forgetting is undoable, so no confirm. A
   // connected wallet would be added straight back, so it's disconnected too.
@@ -177,97 +185,114 @@ function RowActions({
     );
   }
   return (
-    <Menu>
-      <MenuTrigger
-        render={
-          <Button variant="ghost" size="icon-sm" aria-label="Position actions">
-            <MoreHorizontal />
-          </Button>
-        }
+    <>
+      <AuthorizedWalletsDialog
+        account={account.address}
+        name={account.label}
+        open={showAuthorized}
+        onOpenChange={setShowAuthorized}
       />
-      <MenuContent>
-        {position.delegate && (
-          <MenuItem
-            onClick={() =>
-              open({
-                kind: "delegate",
-                to: position.delegate!,
-                account: position.account.address,
-              })
-            }
-          >
-            <Plus /> Delegate more
-          </MenuItem>
-        )}
-        <MenuItem
+      <Menu>
+        <MenuTrigger
           render={
-            <Link
-              href={`/orchestrators?move=1&account=${position.account.address}`}
-            />
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Position actions"
+            >
+              <MoreHorizontal />
+            </Button>
           }
-        >
-          <ArrowRightLeft /> Switch orchestrator
-        </MenuItem>
-        {canMove && (
-          <MenuItem
-            onClick={() =>
-              open({
-                kind: "transfer",
-                account: position.account.address,
-                delegate: position.delegate!,
-                staked: position.stake,
-              })
-            }
-          >
-            <Send /> Transfer stake
-          </MenuItem>
-        )}
-        {position.delegate && position.stake > 0 && (
-          <MenuItem
-            onClick={() =>
-              open({
-                kind: "undelegate",
-                account: position.account.address,
-                delegate: position.delegate!,
-                staked: position.stake,
-              })
-            }
-          >
-            <Minus /> Undelegate
-          </MenuItem>
-        )}
-        {position.fees >= DUST_ETH && (
-          <>
-            <MenuSeparator />
+        />
+        <MenuContent>
+          {position.delegate && (
             <MenuItem
               onClick={() =>
                 open({
-                  kind: "withdrawFees",
-                  amount: position.fees,
+                  kind: "delegate",
+                  to: position.delegate!,
                   account: position.account.address,
                 })
               }
             >
-              <Wallet /> Withdraw {formatETH(position.fees)}
+              <Plus /> Delegate more
             </MenuItem>
-          </>
-        )}
-        {saved && (
-          <>
-            <MenuSeparator />
+          )}
+          <MenuItem
+            render={
+              <Link
+                href={`/orchestrators?move=1&account=${position.account.address}`}
+              />
+            }
+          >
+            <ArrowRightLeft /> Switch orchestrator
+          </MenuItem>
+          {canMove && (
             <MenuItem
-              className="text-destructive [&_svg]:text-destructive"
-              onClick={removeAccount}
+              onClick={() =>
+                open({
+                  kind: "transfer",
+                  account: position.account.address,
+                  delegate: position.delegate!,
+                  staked: position.stake,
+                })
+              }
             >
-              <Trash2 />
-              {account.connected
-                ? "Disconnect and remove"
-                : "Remove from portfolio"}
+              <Send /> Transfer stake
             </MenuItem>
-          </>
-        )}
-      </MenuContent>
-    </Menu>
+          )}
+          {position.delegate && position.stake > 0 && (
+            <MenuItem
+              onClick={() =>
+                open({
+                  kind: "undelegate",
+                  account: position.account.address,
+                  delegate: position.delegate!,
+                  staked: position.stake,
+                })
+              }
+            >
+              <Minus /> Undelegate
+            </MenuItem>
+          )}
+          {position.fees >= DUST_ETH && (
+            <>
+              <MenuSeparator />
+              <MenuItem
+                onClick={() =>
+                  open({
+                    kind: "withdrawFees",
+                    amount: position.fees,
+                    account: position.account.address,
+                  })
+                }
+              >
+                <Wallet /> Withdraw {formatETH(position.fees)}
+              </MenuItem>
+            </>
+          )}
+          {(saved || Boolean(bonders?.length)) && <MenuSeparator />}
+          {Boolean(bonders?.length) && (
+            <MenuItem onClick={() => setShowAuthorized(true)}>
+              <ShieldCheck /> Manage authorized wallets
+            </MenuItem>
+          )}
+          {saved && (
+            <>
+              <MenuItem
+                className="text-destructive [&_svg]:text-destructive"
+                onClick={removeAccount}
+              >
+                <Trash2 />
+                {account.connected
+                  ? "Disconnect and remove"
+                  : "Remove from portfolio"}
+              </MenuItem>
+            </>
+          )}
+        </MenuContent>
+      </Menu>
+    </>
   );
 }
 
