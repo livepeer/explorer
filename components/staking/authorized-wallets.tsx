@@ -11,6 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Skeleton } from "@/components/ui/misc";
 import { formatRelativeTime, shortAddress } from "@/lib/format";
 import { useThirdPartyBonders } from "@/lib/hooks/queries";
 import { useAddresses } from "@/lib/hooks/watchlist";
@@ -31,7 +32,11 @@ export function AuthorizedWalletsDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const { data: bonders } = useThirdPartyBonders(open ? account : null);
+  const {
+    data: bonders,
+    isError,
+    refetch,
+  } = useThirdPartyBonders(open ? account : null);
   const { open: start } = useStaking();
   const { list } = useAddresses();
   const who = name ?? shortAddress(account);
@@ -46,13 +51,32 @@ export function AuthorizedWalletsDialog({
           </DialogDescription>
         </DialogHeader>
         <DialogBody>
-          {bonders && bonders.length === 0 ? (
+          {!bonders && isError ? (
+            <p className="text-ui-body text-muted-foreground">
+              Couldn&apos;t load the authorized wallets.{" "}
+              <button
+                type="button"
+                onClick={() => refetch()}
+                className="cursor-pointer font-medium text-foreground underline-offset-2 hover:underline"
+              >
+                Try again
+              </button>
+            </p>
+          ) : !bonders ? (
+            <div className="flex items-center gap-2.5 rounded-lg border border-hairline px-3 py-2.5">
+              <Skeleton className="size-[26px] rounded-full" />
+              <div className="flex flex-col gap-1.5">
+                <Skeleton className="h-4 w-28" />
+                <Skeleton className="h-3 w-36" />
+              </div>
+            </div>
+          ) : bonders.length === 0 ? (
             <p className="text-ui-body text-muted-foreground">
               No wallets are authorized now.
             </p>
           ) : (
             <ul className="flex flex-col divide-y divide-hairline rounded-lg border border-hairline">
-              {(bonders ?? []).map((b) => (
+              {bonders.map((b) => (
                 <li
                   key={b.bonder}
                   className="flex items-center justify-between gap-3 px-3 py-2.5"

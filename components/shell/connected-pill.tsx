@@ -8,16 +8,18 @@ import {
   Copy,
   LogOut,
   RefreshCw,
+  ShieldCheck,
   UserRound,
   Wallet,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { useBalance, useDisconnect, useReadContract } from "wagmi";
 
 import { useBridge } from "@/components/bridge/context";
 import { Avatar, useIdentity } from "@/components/identity";
+import { AuthorizedWalletsDialog } from "@/components/staking/authorized-wallets";
 import {
   Menu,
   MenuContent,
@@ -32,6 +34,7 @@ import { cn } from "@/lib/cn";
 import { L2_CHAIN } from "@/lib/config";
 import { formatToken, fromWei, shortAddress } from "@/lib/format";
 import { useConnectWallet } from "@/lib/hooks/connect";
+import { useThirdPartyBonders } from "@/lib/hooks/queries";
 import { useAddresses } from "@/lib/hooks/watchlist";
 import { useProtocolContract } from "@/lib/staking/contracts";
 
@@ -169,6 +172,9 @@ function Connected({
   const { name, avatar } = useIdentity(address);
   const { list } = useAddresses();
   const label = list.find((w) => w.address === address.toLowerCase())?.label;
+  // Offered only once some wallet has been authorized.
+  const { data: bonders } = useThirdPartyBonders(address);
+  const [showAuthorized, setShowAuthorized] = useState(false);
 
   const copy = async () => {
     try {
@@ -180,59 +186,72 @@ function Connected({
   };
 
   return (
-    <Menu>
-      <MenuTrigger
-        render={<button type="button" className={PILL} />}
-        aria-label={`Connected as ${label ?? name ?? address}`}
-      >
-        <span className="relative inline-flex">
-          <Avatar address={address} src={avatar} size={20} />
-          <span
-            aria-hidden="true"
-            className="absolute -right-0.5 -bottom-0.5 size-2 rounded-full border-[1.5px] border-background bg-green-fill"
+    <>
+      <Menu>
+        <MenuTrigger
+          render={<button type="button" className={PILL} />}
+          aria-label={`Connected as ${label ?? name ?? address}`}
+        >
+          <span className="relative inline-flex">
+            <Avatar address={address} src={avatar} size={20} />
+            <span
+              aria-hidden="true"
+              className="absolute -right-0.5 -bottom-0.5 size-2 rounded-full border-[1.5px] border-background bg-green-fill"
+            />
+          </span>
+          <span className="max-w-[10rem] truncate text-foreground">
+            {label ?? name ?? (
+              <span className="font-mono text-[12px]">
+                {shortAddress(address)}
+              </span>
+            )}
+          </span>
+          <ChevronDown className="size-3 text-subtle-foreground" />
+        </MenuTrigger>
+        <MenuContent align="end" className="w-72">
+          {/* The wallet itself; what to do with it, under a divider. */}
+          <Identity
+            address={address}
+            name={label ?? name}
+            avatar={avatar}
+            onCopy={copy}
           />
-        </span>
-        <span className="max-w-[10rem] truncate text-foreground">
-          {label ?? name ?? (
-            <span className="font-mono text-[12px]">
-              {shortAddress(address)}
-            </span>
-          )}
-        </span>
-        <ChevronDown className="size-3 text-subtle-foreground" />
-      </MenuTrigger>
-      <MenuContent align="end" className="w-72">
-        {/* The wallet itself; what to do with it, under a divider. */}
-        <Identity
-          address={address}
-          name={label ?? name}
-          avatar={avatar}
-          onCopy={copy}
-        />
-        <WalletBalances address={address} />
-        <MenuSeparator />
-        {/* Starts where the LPT is: from Ethereum if there's some there,
+          <WalletBalances address={address} />
+          <MenuSeparator />
+          {/* Starts where the LPT is: from Ethereum if there's some there,
             which it names, since that's what it would bridge. */}
-        <MenuItem onClick={() => bridge(address)}>
-          <ArrowLeftRight /> Bridge LPT
-          {onEthereum != null && (
-            <span className="ml-auto text-ui-caption text-muted-foreground tabular-nums">
-              {formatToken(onEthereum)} on Ethereum
-            </span>
+          <MenuItem onClick={() => bridge(address)}>
+            <ArrowLeftRight /> Bridge LPT
+            {onEthereum != null && (
+              <span className="ml-auto text-ui-caption text-muted-foreground tabular-nums">
+                {formatToken(onEthereum)} on Ethereum
+              </span>
+            )}
+          </MenuItem>
+          <MenuItem onClick={() => router.push(`/accounts/${address}`)}>
+            <UserRound /> View account
+          </MenuItem>
+          {Boolean(bonders?.length) && (
+            <MenuItem onClick={() => setShowAuthorized(true)}>
+              <ShieldCheck /> Manage authorized wallets
+            </MenuItem>
           )}
-        </MenuItem>
-        <MenuItem onClick={() => router.push(`/accounts/${address}`)}>
-          <UserRound /> View account
-        </MenuItem>
-        <MenuSeparator />
-        <MenuItem onClick={onSwitch}>
-          <RefreshCw /> Switch wallet
-        </MenuItem>
-        <MenuItem onClick={() => disconnect()}>
-          <LogOut /> Disconnect
-        </MenuItem>
-      </MenuContent>
-    </Menu>
+          <MenuSeparator />
+          <MenuItem onClick={onSwitch}>
+            <RefreshCw /> Switch wallet
+          </MenuItem>
+          <MenuItem onClick={() => disconnect()}>
+            <LogOut /> Disconnect
+          </MenuItem>
+        </MenuContent>
+      </Menu>
+      <AuthorizedWalletsDialog
+        account={address}
+        name={label ?? name ?? undefined}
+        open={showAuthorized}
+        onOpenChange={setShowAuthorized}
+      />
+    </>
   );
 }
 

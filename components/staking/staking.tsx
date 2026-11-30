@@ -152,7 +152,7 @@ export type StakingAction = (
       delegate: string;
       staked: number;
       /** Pick up a transfer already filled in: the receiver and amount. */
-      to?: string;
+      to?: Recipient;
       amount?: string;
     }
   /**
@@ -886,9 +886,7 @@ function StakingFlow({
   // has to be chosen and vouched for: watching an address doesn't mean you
   // control it, so a saved wallet is never picked for you.
   const [picked, setPicked] = useState<Recipient | null>(
-    action.kind === "transfer" && action.to
-      ? { address: action.to.toLowerCase() }
-      : null
+    action.kind === "transfer" ? action.to ?? null : null
   );
   const [vouched, setVouched] = useState(false);
   const receiver = picked?.address ?? null;
@@ -1051,13 +1049,17 @@ function StakingFlow({
         })
       : null;
   // Checked before signing: the protocol refuses some transfers outright.
+  // Before an amount is typed, the smallest one stands in for it, so a
+  // receiver that hasn't authorized this wallet shows as soon as it's picked.
+  // Asking the transfer itself, not isThirdPartyBonderAuthorized, means it
+  // only shows while the protocol enforces it.
   const simulation = useSimulateContract({
     address: bm,
     abi: bondingManager,
     functionName: "transferBond",
     args: [
       receiver as `0x${string}`,
-      amountWei,
+      amountWei || 1n,
       moveHints?.oldDelegate.prev ?? EMPTY_HINT.prev,
       moveHints?.oldDelegate.next ?? EMPTY_HINT.next,
       moveHints?.newDelegate.prev ?? EMPTY_HINT.prev,
@@ -1066,7 +1068,7 @@ function StakingFlow({
     account: signer as `0x${string}`,
     chainId: L2_CHAIN.id,
     query: {
-      enabled: Boolean(transferring && bm && receiver && amountWei > 0n),
+      enabled: Boolean(transferring && bm && receiver),
     },
   });
 
@@ -1531,7 +1533,7 @@ function StakingFlow({
         toLabel ?? receiverName ?? (receiver ? shortAddress(receiver) : "");
       // Pending stake can't move yet; say so instead of the revert.
       const blocked =
-        simulation.error && !pendingDelegator
+        simulation.error && !pendingDelegator && amountWei > 0n
           ? transferBlocked(simulation.error, toName)
           : null;
       // The receiver has to allow this wallet first: offered right here,
@@ -1546,7 +1548,7 @@ function StakingFlow({
           account: receiver!,
           bonder: signer,
           authorized: true,
-          then: { ...action, account: signer, to: receiver!, amount },
+          then: { ...action, account: signer, to: picked!, amount },
         });
       const stakeWith = (stake: number, delegate: string) => (
         <>
@@ -1714,7 +1716,7 @@ function StakingFlow({
         bonderAuthorized != null && bonderAuthorized === action.authorized;
       title = action.authorized ? "Authorize wallet" : "Remove authorization";
       description = action.authorized
-        ? `Lets ${bonderName} transfer stake into this wallet. That's all it allows: it can't move stake out of this wallet or act for it.`
+        ? `Lets ${bonderName} transfer stake into this wallet. It can't move stake out or act for it. Only authorize a wallet you control.`
         : `Stops ${bonderName} from transferring stake into this wallet. Stake already here isn't affected.`;
       cta = action.authorized ? "Authorize" : "Remove";
       successTitle = action.authorized
@@ -2111,13 +2113,18 @@ function StakingFlow({
       </DialogBody>
       <DialogFooter>
         {next && !proposed && (finished || alreadyDone) ? (
-          <Button
-            variant="primary"
-            onClick={() => open(next!.action)}
-            className="w-full sm:w-auto"
-          >
-            {next.label}
-          </Button>
+          <>
+            <Button onClick={onDone} className="w-full sm:w-auto">
+              Done
+            </Button>
+            <Button
+              variant="primary"
+              onClick={() => open(next!.action)}
+              className="w-full sm:w-auto"
+            >
+              {next.label}
+            </Button>
+          </>
         ) : finished || proposed ? (
           <Button
             variant="primary"

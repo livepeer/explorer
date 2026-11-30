@@ -1,4 +1,4 @@
-import { querySubgraph, SubgraphError } from "./client";
+import { paginate, SubgraphError } from "./client";
 
 /** A wallet allowed to add stake to another (transferBond, bondFor). */
 export type ThirdPartyBonder = {
@@ -8,43 +8,53 @@ export type ThirdPartyBonder = {
   authorizedAt: number;
 };
 
+// Read by the granting wallet's address, not through its Delegator: a wallet
+// that has never delegated may not have one.
 const BONDERS = /* GraphQL */ `
-  query ThirdPartyBonders($id: ID!) {
-    delegator(id: $id) {
-      thirdPartyBonders(
-        first: 100
-        orderBy: authorizedTimestamp
-        orderDirection: desc
-      ) {
-        bonder
-        authorizedTimestamp
-      }
+  query ThirdPartyBonders($delegator: String!, $first: Int!, $lastId: ID!) {
+    thirdPartyBonderAuthorizations(
+      first: $first
+      orderBy: id
+      orderDirection: asc
+      where: { delegator: $delegator, id_gt: $lastId }
+    ) {
+      id
+      bonder
+      authorizedTimestamp
     }
   }
 `;
 
 /**
- * The wallets `address` currently lets transfer stake into it. A revoked
- * one is removed from the subgraph, so it never shows here.
+ * The wallets `address` currently lets transfer stake into it, newest first.
+ * A revoked one is removed from the subgraph, so it never shows here.
  *
- * A subgraph from before these were indexed doesn't have the field: that
- * reads as none, so the list simply isn't offered until it does.
+ * A subgraph from before these were indexed doesn't have them: that reads
+ * as none, so the list simply isn't offered until it does. Any other error,
+ * a schema change included, is an error and not an empty list.
  */
 export async function fetchThirdPartyBonders(
   address: string
 ): Promise<ThirdPartyBonder[]> {
   try {
-    const data = await querySubgraph<{
-      delegator: {
-        thirdPartyBonders: { bonder: string; authorizedTimestamp: number }[];
-      } | null;
-    }>(BONDERS, { id: address.toLowerCase() });
-    return (data.delegator?.thirdPartyBonders ?? []).map((b) => ({
-      bonder: b.bonder.toLowerCase(),
-      authorizedAt: b.authorizedTimestamp,
-    }));
+    const rows = await paginate<{
+      id: string;
+      bonder: string;
+      authorizedTimestamp: number;
+    }>(BONDERS, "thirdPartyBonderAuthorizations", {
+      delegator: address.toLowerCase(),
+    });
+    return rows
+      .sort((a, b) => b.authorizedTimestamp - a.authorizedTimestamp)
+      .map((r) => ({
+        bonder: r.bonder.toLowerCase(),
+        authorizedAt: r.authorizedTimestamp,
+      }));
   } catch (e) {
-    if (e instanceof SubgraphError && /thirdPartyBonders/.test(e.message)) {
+    if (
+      e instanceof SubgraphError &&
+      /no field `thirdPartyBonderAuthorizations`/.test(e.message)
+    ) {
       return [];
     }
     throw e;
