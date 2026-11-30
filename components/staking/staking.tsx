@@ -1987,6 +1987,12 @@ function StakingFlow({
   // Wait for the Safe check, so a proposal is never tracked as a transaction.
   canRun = canRun && isSafe !== undefined;
 
+  // Set or removed somewhere else, so the list it was opened from is stale.
+  useEffect(() => {
+    if (!alreadyDone) return;
+    queryClient.invalidateQueries({ queryKey: ["third-party-bonders"] });
+  }, [alreadyDone, queryClient]);
+
   useEffect(() => {
     if (tx.reverted || approveTx.reverted) setError(REVERTED);
   }, [tx.reverted, approveTx.reverted]);
@@ -2125,7 +2131,7 @@ function StakingFlow({
               {next.label}
             </Button>
           </>
-        ) : finished || proposed ? (
+        ) : finished || proposed || alreadyDone ? (
           <Button
             variant="primary"
             onClick={onDone}
