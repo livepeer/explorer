@@ -98,6 +98,8 @@ import { useIsSafe } from "@/lib/hooks/safe";
 import { useAddresses, usePortfolioAccounts } from "@/lib/hooks/watchlist";
 import { useMigrationClaim } from "@/lib/migration/claim";
 import {
+  imitatedWallet,
+  imitationMessage,
   isUnauthorizedBonder,
   unauthorizedBonderMessage,
 } from "@/lib/staking/authorization";
@@ -168,6 +170,8 @@ export type StakingAction = (
   | {
       kind: "authorizeBonder";
       bonder: string;
+      /** The ENS name it was resolved from, re-checked before signing. */
+      ens?: string;
       authorized: boolean;
       /** The transfer this is for, offered again once it's done. */
       then?: StakingAction;
@@ -680,7 +684,9 @@ function AccountGate({
     // Keyed so a later account switch restarts the flow with fresh reads.
     return (
       <StakingFlow
-        key={`${active}:${action.kind}`}
+        key={`${active}:${action.kind}:${
+          action.kind === "authorizeBonder" ? action.bonder : ""
+        }`}
         action={action}
         onDone={onDone}
         signer={active}
@@ -968,6 +974,16 @@ function StakingFlow({
       query: { ...LIVE_READ, enabled: Boolean(authorizing && bm) },
     });
   const { name: bonderEns } = useIdentity(authorizing ? action.bonder : null);
+  // On-chain, so an orchestrator that's inactive now counts too.
+  const { data: bonderOrchestrator, isLoading: checkingBonder } =
+    useReadContract({
+      address: bm,
+      abi: bondingManager,
+      functionName: "isRegisteredTranscoder",
+      args: [(authorizing ? action.bonder : zeroAddress) as `0x${string}`],
+      chainId: L2_CHAIN.id,
+      query: { enabled: Boolean(authorizing && action.authorized && bm) },
+    });
   // LPT this wallet holds on Ethereum can't be delegated until it's bridged,
   // so the delegate form points to the bridge when there's some.
   const { bridge } = useBridge();
@@ -1733,7 +1749,15 @@ function StakingFlow({
     case "authorizeBonder": {
       const bonder = action.bonder.toLowerCase();
       const bonderLabel = portfolio.find((a) => a.address === bonder)?.label;
-      const bonderName = bonderLabel ?? bonderEns ?? shortAddress(bonder);
+      const bonderName =
+        bonderLabel ?? action.ens ?? bonderEns ?? shortAddress(bonder);
+      const imitated = action.authorized
+        ? imitatedWallet(bonder, portfolio)
+        : undefined;
+      const strangerOrchestrator =
+        action.authorized &&
+        bonderOrchestrator === true &&
+        !portfolio.some((a) => a.address === bonder);
       const resume = action.then;
       // Already as asked: nothing to sign.
       const alreadySet =
@@ -1746,7 +1770,11 @@ function StakingFlow({
       successTitle = action.authorized
         ? "Wallet authorized"
         : "Authorization removed";
-      canRun = canRun && bonderAuthorized != null && !alreadySet;
+      canRun =
+        canRun &&
+        bonderAuthorized != null &&
+        !alreadySet &&
+        (!action.authorized || (vouched && !imitated && !checkingBonder));
       alreadyDone = alreadySet;
       successBody = action.authorized
         ? resume
@@ -1781,9 +1809,39 @@ function StakingFlow({
                 : `${bonderName} isn't authorized to transfer stake into this wallet.`}
             </Notice>
           )}
+          {!alreadySet &&
+            (imitated ? (
+              <Notice tone="warning">{imitationMessage(imitated)}</Notice>
+            ) : strangerOrchestrator ? (
+              <Notice tone="warning">
+                This is an orchestrator that isn&apos;t in your portfolio. Only
+                authorize an orchestrator you run.
+              </Notice>
+            ) : null)}
+          {action.authorized && !alreadySet && !imitated && (
+            <label className="flex cursor-pointer items-start gap-2.5 text-ui-caption text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={vouched}
+                onChange={(e) => setVouched(e.target.checked)}
+                className="mt-0.5 size-4 shrink-0 cursor-pointer accent-(--primary)"
+              />
+              <span>I control {bonderName}.</span>
+            </label>
+          )}
         </>
       );
       run = async () => {
+        // As for a transfer: a name that now points somewhere else is never
+        // signed for.
+        if (action.ens && action.authorized) {
+          const again = await resolveEnsQuorum(action.ens);
+          if (again.address !== bonder) {
+            throw new Error(
+              `${action.ens} no longer resolves to the address shown. Enter it again.`
+            );
+          }
+        }
         await tx.send({
           address: bm!,
           abi: bondingManager,

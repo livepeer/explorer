@@ -172,8 +172,9 @@ function Connected({
   const { name, avatar } = useIdentity(address);
   const { list } = useAddresses();
   const label = list.find((w) => w.address === address.toLowerCase())?.label;
-  // Offered only once some wallet has been authorized.
-  const { hasBonders, onOpenChange } = useThirdPartyBondersMenu(address);
+  // Always offered here, so a wallet that will receive stake has somewhere
+  // to start; asked for on opening, so the list is there when it's chosen.
+  const { onOpenChange } = useThirdPartyBondersMenu(address);
   const [showAuthorized, setShowAuthorized] = useState(false);
 
   const copy = async () => {
@@ -231,11 +232,9 @@ function Connected({
           <MenuItem onClick={() => router.push(`/accounts/${address}`)}>
             <UserRound /> View account
           </MenuItem>
-          {hasBonders && (
-            <MenuItem onClick={() => setShowAuthorized(true)}>
-              <ShieldCheck /> Manage authorized wallets
-            </MenuItem>
-          )}
+          <MenuItem onClick={() => setShowAuthorized(true)}>
+            <ShieldCheck /> Manage authorized wallets
+          </MenuItem>
           <MenuSeparator />
           <MenuItem onClick={onSwitch}>
             <RefreshCw /> Switch wallet
