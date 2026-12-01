@@ -4,6 +4,7 @@ import {
   isClaimHeldError,
   missesFeesMessage,
   missesRewardsMessage,
+  receiverMissesFeesMessage,
   settlesEarly,
 } from "./claim-hold";
 
@@ -75,28 +76,48 @@ describe("settlesEarly", () => {
   });
 });
 
+const transfer = { doing: "Transferring", verb: "transfer" };
+
 describe("missesRewardsMessage", () => {
-  it("names the orchestrator and when to act instead", () => {
-    expect(missesRewardsMessage("o.eth")).toMatch(
-      /^o\.eth hasn't called reward.*later fees\. Wait until it has to keep the rewards\.$/
+  it("says why, what it costs and when to act instead", () => {
+    expect(missesRewardsMessage(transfer, "o.eth")).toBe(
+      "Transferring collects your earnings, which happens once per round, and o.eth hasn't called reward yet. You'd miss this round's rewards and later fees. Wait until it has to keep the rewards."
     );
   });
 });
 
 describe("missesFeesMessage", () => {
-  it("says who misses them, in one line", () => {
-    expect(missesFeesMessage({ you: true, left: "5h 2m" })).toBe(
-      "You'll miss your share of fees earned in the rest of this round (about 5h 2m left)."
-    );
-    expect(missesFeesMessage({ you: true, receiver: "Cold wallet" })).toBe(
-      "You and Cold wallet will each miss your share of fees earned in the rest of this round."
-    );
-    expect(missesFeesMessage({ you: false, receiver: "Cold wallet" })).toBe(
-      "Cold wallet will miss its share of fees earned in the rest of this round."
+  it("says why, what it costs and when to act instead", () => {
+    expect(
+      missesFeesMessage(transfer, {
+        you: true,
+        receiver: "Cold wallet",
+        left: "15h",
+        advise: true,
+      })
+    ).toBe(
+      "Transferring collects both wallets' earnings, which happens once per round. Fees that come in before the next round (in about 15h) won't count, so transfer closer to then to miss less."
     );
   });
 
-  it("is nothing when nobody does", () => {
-    expect(missesFeesMessage({ you: false })).toBeNull();
+  it("names whose earnings are collected", () => {
+    expect(missesFeesMessage(transfer, { you: true })).toBe(
+      "Transferring collects your earnings, which happens once per round. Fees that come in before the next round won't count."
+    );
+    expect(
+      missesFeesMessage(transfer, { you: false, receiver: "Cold wallet" })
+    ).toMatch(/^Transferring collects Cold wallet's earnings/);
+  });
+
+  it("is nothing when nobody's are", () => {
+    expect(missesFeesMessage(transfer, { you: false })).toBeNull();
+  });
+});
+
+describe("receiverMissesFeesMessage", () => {
+  it("adds the receiver to a warning", () => {
+    expect(receiverMissesFeesMessage("Cold wallet", "15h")).toBe(
+      "It also collects Cold wallet's earnings, so fees that come in before the next round (in about 15h) won't count for it."
+    );
   });
 });

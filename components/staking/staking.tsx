@@ -108,7 +108,9 @@ import {
   isClaimHeldError,
   missesFeesMessage,
   missesRewardsMessage,
+  receiverMissesFeesMessage,
   settlesEarly,
+  type Settling,
 } from "@/lib/staking/claim-hold";
 import { useProtocolContract } from "@/lib/staking/contracts";
 import {
@@ -618,25 +620,6 @@ function PendingNotice({
   );
 }
 
-/**
- * What an action gives up by settling this round's earnings: a warning when
- * that's the round's rewards, a note when it's only the fees still to come.
- */
-function SettleNote({
-  warning,
-  fees,
-}: {
-  warning: string | null;
-  fees: string | null;
-}) {
-  return (
-    <>
-      {warning && <Notice tone="warning">{warning}</Notice>}
-      {fees && <Notice>{fees}</Notice>}
-    </>
-  );
-}
-
 function OrchestratorName({ address }: { address: string }) {
   const { name } = useIdentity(address);
   return (
@@ -645,6 +628,15 @@ function OrchestratorName({ address }: { address: string }) {
 }
 
 /* ── Account gate ────────────────────────────────────────────────────────── */
+
+/** The actions that settle this round's earnings, as their note names them. */
+const SETTLING: Partial<Record<StakingAction["kind"], Settling>> = {
+  delegate: { doing: "Delegating", verb: "delegate" },
+  undelegate: { doing: "Undelegating", verb: "undelegate" },
+  rebond: { doing: "Redelegating", verb: "redelegate" },
+  withdrawFees: { doing: "Withdrawing", verb: "withdraw" },
+  transfer: { doing: "Transferring", verb: "transfer" },
+};
 
 const VERB: Record<StakingAction["kind"], string> = {
   delegate: "delegate",
@@ -843,12 +835,7 @@ function StakingFlow({
   const claiming = action.kind === "claimMigrated";
   // The actions that settle this wallet's earnings for the round, which is
   // read off its own orchestrator too.
-  const settling =
-    action.kind === "delegate" ||
-    action.kind === "undelegate" ||
-    action.kind === "rebond" ||
-    action.kind === "withdrawFees" ||
-    action.kind === "transfer";
+  const settling = SETTLING[action.kind] != null;
   const ownDelegate =
     currentDelegate && !/^0x0+$/.test(currentDelegate)
       ? (currentDelegate.toLowerCase() as `0x${string}`)
@@ -1218,8 +1205,19 @@ function StakingFlow({
   const safeApp = connector?.id === "safe";
   const batchApproval = safeApp && needsApproval;
 
+  const switching =
+    action.kind === "delegate" &&
+    ownDelegate != null &&
+    ownDelegate !== action.to.toLowerCase();
+  const settleAs = switching
+    ? { doing: "Switching", verb: "switch" }
+    : SETTLING[action.kind];
   const settleWarning =
-    settles === "rewards" ? missesRewardsMessage(ownDelegateName) : null;
+    settleAs && settles === "rewards"
+      ? missesRewardsMessage(settleAs, ownDelegateName)
+      : null;
+  // Advice only with enough of the round left for it to matter.
+  const adviseLater = nextRoundIn != null && nextRoundIn >= 3600;
   const roundLeft =
     nextRoundIn == null || nextRoundIn <= 60
       ? undefined
@@ -1684,11 +1682,18 @@ function StakingFlow({
       );
       const cleared =
         Boolean(receiver) && clearedFor === receiver && !pendingDelegator;
-      const missesFees = missesFeesMessage({
-        you: settles === "fees",
-        receiver: receiverSettles ? toName : undefined,
-        left: roundLeft,
-      });
+      const missesFees =
+        settleWarning && receiverSettles
+          ? receiverMissesFeesMessage(toName, roundLeft)
+          : missesFeesMessage(SETTLING.transfer!, {
+              you: settles === "fees",
+              receiver: receiverSettles ? toName : undefined,
+              left: roundLeft,
+              advise: adviseLater,
+            });
+      const costs = cleared
+        ? [settleWarning, missesFees].filter(Boolean).join(" ")
+        : "";
       title = "Transfer stake";
       description =
         "Transfers delegated LPT to another wallet without undelegating, so there's no unlock period and it keeps earning. Only the receiving wallet can transfer it back.";
@@ -1773,30 +1778,32 @@ function StakingFlow({
             </Notice>
           ) : blocked ? (
             <Notice tone="warning">{blocked}</Notice>
-          ) : landing || (cleared && (settleWarning || missesFees)) ? (
+          ) : landing || costs ? (
             <Notice
               tone={
                 elsewhere || (cleared && settleWarning) ? "warning" : undefined
               }
             >
               {!landing ? null : receiverFresh ? (
-                <>
-                  It stays with <OrchestratorName address={landing} /> and
-                  starts earning in {toName} from the next round.{" "}
-                </>
+                <p>
+                  The stake stays with <OrchestratorName address={landing} />{" "}
+                  and starts earning in {toName} from the next round.
+                </p>
               ) : elsewhere ? (
-                <>
+                <p>
                   {toName} is delegated to{" "}
                   <OrchestratorName address={landing} />, so the stake goes
-                  there, not to <OrchestratorName address={action.delegate} />.{" "}
-                </>
+                  there, not to <OrchestratorName address={action.delegate} />.
+                </p>
               ) : (
-                <>
-                  It&apos;s added to {toName}&apos;s stake with{" "}
-                  <OrchestratorName address={landing} />.{" "}
-                </>
+                <p>
+                  This adds{" "}
+                  {amountWei > 0n ? formatLPT(Number(amount)) : "the amount"} to{" "}
+                  {toName}&apos;s stake with{" "}
+                  <OrchestratorName address={landing} />.
+                </p>
               )}
-              {cleared && settleWarning} {cleared && missesFees}
+              {costs && <p className={landing ? "mt-2" : undefined}>{costs}</p>}
             </Notice>
           ) : null}
           {picked && (
@@ -2239,15 +2246,19 @@ function StakingFlow({
             )}
             {body}
             {/* Transfer stake places its own, above its checkbox. */}
-            {!transferring && !pendingDelegator && (
-              <SettleNote
-                warning={settleWarning}
-                fees={missesFeesMessage({
-                  you: settles === "fees",
-                  left: roundLeft,
-                })}
-              />
-            )}
+            {!transferring &&
+              !pendingDelegator &&
+              (settleWarning ? (
+                <Notice tone="warning">{settleWarning}</Notice>
+              ) : settleAs && settles === "fees" ? (
+                <Notice>
+                  {missesFeesMessage(settleAs, {
+                    you: true,
+                    left: roundLeft,
+                    advise: adviseLater,
+                  })}
+                </Notice>
+              ) : null)}
             {error && (
               <p className="text-ui-caption text-destructive">{error}</p>
             )}
