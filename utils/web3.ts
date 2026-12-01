@@ -19,12 +19,6 @@ export const PERCENTAGE_PRECISION_BILLION = 1000000000;
 export const PERCENTAGE_PRECISION_MILLION = 1000000;
 
 /**
- * Protocol multiplier for percentage values stored with 4 degrees of precision (BIPS).
- * 10,000 = 100%
- */
-export const PERCENTAGE_PRECISION_TEN_THOUSAND = 10000;
-
-/**
  * Check if two addresses are equal, case-insensitive.
  * @param address1 - First address
  * @param address2 - Second address
