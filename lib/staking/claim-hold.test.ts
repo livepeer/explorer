@@ -1,4 +1,11 @@
-import { claimHeld, claimHeldMessage, isClaimHeldError } from "./claim-hold";
+import {
+  claimHeld,
+  claimHeldMessage,
+  isClaimHeldError,
+  receiverSettlesMessage,
+  settlesEarly,
+  settlesEarlyMessage,
+} from "./claim-hold";
 
 const held = {
   bonded: 10n,
@@ -46,5 +53,37 @@ describe("claimHeldMessage", () => {
     expect(claimHeldMessage("vires-in-numeris.eth")).toMatch(
       /^vires-in-numeris\.eth hasn't called reward yet this round\./
     );
+  });
+});
+
+describe("settlesEarly", () => {
+  it("gives up the rewards before the orchestrator calls reward", () => {
+    expect(settlesEarly(held)).toBe("rewards");
+  });
+
+  it("gives up later fees once it has", () => {
+    expect(settlesEarly({ ...held, lastRewardRound: 100 })).toBe("fees");
+  });
+
+  it("gives up later fees with an orchestrator that can't call it", () => {
+    expect(settlesEarly({ ...held, orchestratorActive: false })).toBe("fees");
+  });
+
+  it("gives up nothing without stake, or settled this round already", () => {
+    expect(settlesEarly({ ...held, bonded: 0n })).toBeNull();
+    expect(settlesEarly({ ...held, lastClaimRound: 100 })).toBeNull();
+  });
+});
+
+describe("settlesEarlyMessage", () => {
+  it("names the orchestrator and what waiting avoids", () => {
+    expect(settlesEarlyMessage("rewards", "o.eth")).toMatch(
+      /^o\.eth hasn't called reward this round\..*avoids missing the rewards\.$/
+    );
+  });
+
+  it("doesn't mention rewards when they're safe", () => {
+    expect(settlesEarlyMessage("fees", "o.eth")).not.toMatch(/reward/);
+    expect(receiverSettlesMessage("Cold wallet")).toContain("Cold wallet's");
   });
 });

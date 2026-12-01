@@ -105,6 +105,9 @@ import {
   claimHeld,
   claimHeldMessage,
   isClaimHeldError,
+  receiverSettlesMessage,
+  settlesEarly,
+  settlesEarlyMessage,
 } from "@/lib/staking/claim-hold";
 import { useProtocolContract } from "@/lib/staking/contracts";
 import {
@@ -818,45 +821,78 @@ function StakingFlow({
   // depends on the wallet's own orchestrator, not the one the stake comes
   // from.
   const claiming = action.kind === "claimMigrated";
+  // The actions that settle this wallet's earnings for the round, which is
+  // read off its own orchestrator too.
+  const settling =
+    action.kind === "delegate" ||
+    action.kind === "undelegate" ||
+    action.kind === "rebond" ||
+    action.kind === "withdrawFees" ||
+    action.kind === "transfer";
   const ownDelegate =
     currentDelegate && !/^0x0+$/.test(currentDelegate)
       ? (currentDelegate.toLowerCase() as `0x${string}`)
       : undefined;
-  const { data: ownOrchestrator } = useReadContracts({
-    allowFailure: false,
-    contracts: [
-      {
-        address: bm,
-        abi: bondingManager,
-        functionName: "isActiveTranscoder",
-        args: [ownDelegate!],
-        chainId: L2_CHAIN.id,
+  const { data: ownOrchestrator, isError: ownOrchestratorUnread } =
+    useReadContracts({
+      allowFailure: false,
+      contracts: [
+        {
+          address: bm,
+          abi: bondingManager,
+          functionName: "isActiveTranscoder",
+          args: [ownDelegate!],
+          chainId: L2_CHAIN.id,
+        },
+        {
+          address: bm,
+          abi: bondingManager,
+          functionName: "getTranscoder",
+          args: [ownDelegate!],
+          chainId: L2_CHAIN.id,
+        },
+      ],
+      query: {
+        ...LIVE_READ,
+        enabled: Boolean((claiming || settling) && bm && ownDelegate),
       },
-      {
-        address: bm,
-        abi: bondingManager,
-        functionName: "getTranscoder",
-        args: [ownDelegate!],
-        chainId: L2_CHAIN.id,
-      },
-    ],
-    query: { ...LIVE_READ, enabled: Boolean(claiming && bm && ownDelegate) },
-  });
-  const { name: ownDelegateEns } = useIdentity(claiming ? ownDelegate : null);
+    });
+  const { name: ownDelegateEns } = useIdentity(
+    claiming || settling ? ownDelegate : null
+  );
   const ownDelegateName =
     ownDelegateEns ?? (ownDelegate ? shortAddress(ownDelegate) : "");
+  const ownRound =
+    delegatorInfo != null && protocol != null
+      ? {
+          bonded: (delegatorInfo as readonly unknown[])[0] as bigint,
+          lastClaimRound: Number((delegatorInfo as readonly unknown[])[5]),
+          currentRound: protocol.currentRound,
+        }
+      : null;
+  const ownReward = ownOrchestrator && {
+    orchestratorActive: ownOrchestrator[0],
+    lastRewardRound: Number(ownOrchestrator[1][0]),
+  };
   const claimIsHeld =
     claiming &&
-    delegatorInfo != null &&
-    ownOrchestrator != null &&
-    protocol != null &&
-    claimHeld({
-      bonded: (delegatorInfo as readonly bigint[])[0],
-      lastClaimRound: Number((delegatorInfo as readonly bigint[])[5]),
-      currentRound: protocol.currentRound,
-      orchestratorActive: ownOrchestrator[0],
-      lastRewardRound: Number(ownOrchestrator[1][0]),
-    });
+    ownRound != null &&
+    ownReward != null &&
+    claimHeld({ ...ownRound, ...ownReward });
+  // Nothing until the reward call is read, so the note never changes under
+  // you; if it can't be, what's true either way.
+  const settles =
+    !settling || ownRound == null
+      ? null
+      : ownReward != null
+      ? settlesEarly({ ...ownRound, ...ownReward })
+      : ownOrchestratorUnread
+      ? settlesEarly({
+          ...ownRound,
+          orchestratorActive: false,
+          lastRewardRound: 0,
+        })
+      : null;
 
   // Delegating: the orchestrator's recent cut changes, for a sharp rise.
   // A window's span further back, for the cut in force when it opened.
@@ -1034,6 +1070,11 @@ function StakingFlow({
     receiverInfo != null &&
     receiverBonded === 0n &&
     (!receiverDelegate || /^0x0+$/.test(receiverDelegate));
+  const receiverSettles =
+    receiverInfo != null &&
+    protocol != null &&
+    receiverBonded > 0n &&
+    Number((receiverInfo as readonly unknown[])[5]) < protocol.currentRound;
   const landsWith =
     receiverInfo == null
       ? undefined
@@ -1120,6 +1161,12 @@ function StakingFlow({
   // Inside Safe{Wallet} the approval rides along with the delegation.
   const safeApp = connector?.id === "safe";
   const batchApproval = safeApp && needsApproval;
+
+  const settleNotice = settles && (
+    <Notice tone={settles === "rewards" ? "warning" : undefined}>
+      {settlesEarlyMessage(settles, ownDelegateName)}
+    </Notice>
+  );
 
   switch (action.kind) {
     case "delegate": {
@@ -1672,6 +1719,14 @@ function StakingFlow({
               </Notice>
             )
           ) : null}
+          {!unauthorized && !blocked && !pendingDelegator && (
+            <>
+              {settleNotice}
+              {receiver && receiverSettles && (
+                <Notice>{receiverSettlesMessage(toName)}</Notice>
+              )}
+            </>
+          )}
           {picked && (
             <label className="flex cursor-pointer items-start gap-2.5 text-ui-caption text-muted-foreground">
               <input
@@ -2111,6 +2166,8 @@ function StakingFlow({
               </Notice>
             )}
             {body}
+            {/* Transfer stake places its own, above its checkbox. */}
+            {!transferring && !pendingDelegator && settleNotice}
             {error && (
               <p className="text-ui-caption text-destructive">{error}</p>
             )}
