@@ -40,7 +40,7 @@ import {
   useWaitForTransactionReceipt,
   useWriteContract,
 } from "wagmi";
-import { readContract } from "wagmi/actions";
+import { getBlockNumber, readContract } from "wagmi/actions";
 
 import { useBridge } from "@/components/bridge/context";
 import { Identity, useIdentity } from "@/components/identity";
@@ -118,6 +118,11 @@ import {
   simulateHint,
   transferHints,
 } from "@/lib/staking/hints";
+import {
+  noteAuthorizationChange,
+  type ThirdPartyBonder,
+  withAuthorization,
+} from "@/lib/subgraph/authorizations";
 import type { Orchestrator } from "@/lib/subgraph/network";
 import { refreshWhenIndexed } from "@/lib/subgraph/sync";
 import { REVERTED } from "@/lib/tx";
@@ -189,10 +194,13 @@ const StakingContext = createContext<{
 
 export const useStaking = () => useContext(StakingContext);
 
+/** How long a step waits for a wallet once the connect screen is closed. */
+const RESUME_GRACE_MS = 60_000;
+
 export function StakingProvider({ children }: { children: React.ReactNode }) {
   const [action, setAction] = useState<StakingAction | null>(null);
   const [open, setOpen] = useState(false);
-  const { isConnected } = useAccount();
+  const { address, isConnected } = useAccount();
   const { openConnectModal, connectModalOpen } = useConnectModal();
   const { disconnectAsync } = useDisconnect();
 
@@ -201,30 +209,42 @@ export function StakingProvider({ children }: { children: React.ReactNode }) {
   // wallet connects. The same for every wallet, so there's one way to do it.
   const [resume, setResume] = useState<StakingAction | null>(null);
   const shownConnect = useRef(false);
+  // The account connected when this started, and whether it has gone since:
+  // either a different account or a new connection picks the action back up,
+  // however it came about (the connect screen, or the wallet itself).
+  const leaving = useRef<string | null>(null);
+  const left = useRef(false);
   const connect = useCallback(async () => {
     if (!action) return;
     shownConnect.current = false;
+    leaving.current = address?.toLowerCase() ?? null;
+    left.current = !isConnected;
     setResume(action);
     setOpen(false);
     if (isConnected) await disconnectAsync().catch(() => {});
-  }, [action, isConnected, disconnectAsync]);
+  }, [action, address, isConnected, disconnectAsync]);
   useEffect(() => {
     if (!resume) return;
-    if (!isConnected && !shownConnect.current && openConnectModal) {
-      shownConnect.current = true;
-      openConnectModal();
-    } else if (isConnected && shownConnect.current) {
+    if (!isConnected) {
+      left.current = true;
+      if (!shownConnect.current && openConnectModal) {
+        shownConnect.current = true;
+        openConnectModal();
+      }
+    } else if (left.current || address?.toLowerCase() !== leaving.current) {
       setAction(resume);
       setOpen(true);
       setResume(null);
     }
-  }, [resume, isConnected, openConnectModal]);
-  // Closed the connect screen without connecting: don't reopen later.
-  const wasOpen = useRef(false);
+  }, [resume, isConnected, address, openConnectModal]);
+  // Closed the connect screen without connecting: don't reopen much later.
+  // Not at once, though. The screen also closes on its own around a
+  // disconnect, and the account can be chosen in the wallet instead.
   useEffect(() => {
-    if (wasOpen.current && !connectModalOpen && !isConnected) setResume(null);
-    wasOpen.current = connectModalOpen;
-  }, [connectModalOpen, isConnected]);
+    if (!resume || isConnected || connectModalOpen) return;
+    const t = setTimeout(() => setResume(null), RESUME_GRACE_MS);
+    return () => clearTimeout(t);
+  }, [resume, isConnected, connectModalOpen]);
 
   // The dialog opens either way; with nothing connected, its first step is
   // connecting.
@@ -1110,6 +1130,8 @@ function StakingFlow({
   let next: { label: string; action: StakingAction } | null = null;
   // Nothing left to sign: the chain already has what this would set.
   let alreadyDone = false;
+  // Waiting on a check that decides whether this can be signed.
+  let checking = false;
 
   const needsApproval =
     action.kind === "delegate" &&
@@ -1583,6 +1605,8 @@ function StakingFlow({
         Number(amount) <= max + 1e-9 &&
         !pendingDelegator &&
         simulation.isSuccess;
+      checking =
+        Boolean(receiver) && !pendingDelegator && simulation.isFetching;
       const sender = portfolio.find((a) => a.address === signer);
       body = (
         <>
@@ -1716,7 +1740,7 @@ function StakingFlow({
         bonderAuthorized != null && bonderAuthorized === action.authorized;
       title = action.authorized ? "Authorize wallet" : "Remove authorization";
       description = action.authorized
-        ? `Lets ${bonderName} transfer stake into this wallet. It can't move stake out or act for it. Only authorize a wallet you control.`
+        ? `Lets ${bonderName} transfer stake into this wallet. It can't move stake out, but each transfer settles this wallet's earnings for the round, which can cost you that round's later fees. Only authorize a wallet you control.`
         : `Stops ${bonderName} from transferring stake into this wallet. Stake already here isn't affected.`;
       cta = action.authorized ? "Authorize" : "Remove";
       successTitle = action.authorized
@@ -1987,11 +2011,29 @@ function StakingFlow({
   // Wait for the Safe check, so a proposal is never tracked as a transaction.
   canRun = canRun && isSafe !== undefined;
 
+  // The list of authorized wallets comes from the subgraph, which trails the
+  // chain and can answer from an indexer that is further behind. So a change
+  // known here is shown at once, and the list is then read as of its block.
+  const authorizationChanged = async (block: bigint | undefined) => {
+    if (action.kind !== "authorizeBonder") return;
+    const queryKey = ["third-party-bonders", signer];
+    if (block != null) noteAuthorizationChange(signer, block);
+    // A read from before the change, still on its way, would undo it.
+    await queryClient.cancelQueries({ queryKey });
+    queryClient.setQueryData<ThirdPartyBonder[]>(queryKey, (list) =>
+      withAuthorization(list, action.bonder, action.authorized)
+    );
+    refreshWhenIndexed(queryClient, block, [queryKey]);
+  };
   // Set or removed somewhere else, so the list it was opened from is stale.
+  // The chain already has it, so any block from now on does too.
   useEffect(() => {
     if (!alreadyDone) return;
-    queryClient.invalidateQueries({ queryKey: ["third-party-bonders"] });
-  }, [alreadyDone, queryClient]);
+    getBlockNumber(config, { chainId: L2_CHAIN.id })
+      .catch(() => undefined)
+      .then(authorizationChanged);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [alreadyDone]);
 
   useEffect(() => {
     if (tx.reverted || approveTx.reverted) setError(REVERTED);
@@ -2009,7 +2051,7 @@ function StakingFlow({
     // An authorization changes nothing the portfolio shows.
     if (authorizing) {
       toast.success(successTitle, { action: view });
-      refreshWhenIndexed(queryClient, tx.block, [["third-party-bonders"]]);
+      authorizationChanged(tx.block);
       return;
     }
     // A claim is read on-chain, so it can refresh now.
@@ -2059,9 +2101,7 @@ function StakingFlow({
             onExecuted={(block) => {
               refresh();
               if (authorizing) {
-                refreshWhenIndexed(queryClient, block, [
-                  ["third-party-bonders"],
-                ]);
+                authorizationChanged(block);
                 toast.success(successTitle);
                 return;
               }
@@ -2155,7 +2195,7 @@ function StakingFlow({
           <Button
             variant="primary"
             className="w-full sm:w-auto"
-            disabled={!canRun || busy}
+            disabled={!canRun || busy || checking}
             onClick={async () => {
               setError(null);
               try {
@@ -2165,11 +2205,15 @@ function StakingFlow({
               }
             }}
           >
-            {(busy || syncingApproval) && <Loader2 className="animate-spin" />}
+            {(busy || syncingApproval || checking) && (
+              <Loader2 className="animate-spin" />
+            )}
             {stage === "sign"
               ? "Confirm in wallet…"
               : stage === "confirm"
               ? "Confirming…"
+              : checking
+              ? "Checking…"
               : cta}
           </Button>
         )}
