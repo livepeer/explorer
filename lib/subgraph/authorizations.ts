@@ -41,12 +41,19 @@ const CHANGED_KEY = "authorizations-changed";
 // Also in memory, for where there's no storage.
 const changedHere: Record<string, number> = {};
 const readChanged = (): Record<string, number> => {
+  const changed = { ...changedHere };
   try {
-    const stored = globalThis.localStorage?.getItem(CHANGED_KEY);
-    return { ...JSON.parse(stored ?? "{}"), ...changedHere };
+    const stored: Record<string, number> = JSON.parse(
+      globalThis.localStorage?.getItem(CHANGED_KEY) ?? "{}"
+    );
+    // The later of the two: another tab may know of a newer change.
+    for (const [account, block] of Object.entries(stored)) {
+      changed[account] = Math.max(changed[account] ?? 0, block);
+    }
   } catch {
-    return changedHere;
+    // Nothing readable there: what this tab knows.
   }
+  return changed;
 };
 
 export function noteAuthorizationChange(

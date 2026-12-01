@@ -66,6 +66,31 @@ describe("after a known change", () => {
     expect(variables.minBlock).toBe(120);
   });
 
+  it("uses a newer block another tab stored", async () => {
+    const stored: Record<string, string> = {};
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: {
+        getItem: (k: string) => stored[k] ?? null,
+        setItem: (k: string, v: string) => (stored[k] = v),
+      },
+    });
+    try {
+      noteAuthorizationChange(OTHER, 130);
+      stored["authorizations-changed"] = JSON.stringify({
+        [OTHER.toLowerCase()]: 200,
+      });
+      const fetch = reply(none);
+      global.fetch = fetch;
+      await fetchThirdPartyBonders(OTHER);
+      expect(JSON.parse(fetch.mock.calls[0][1].body).variables.minBlock).toBe(
+        200
+      );
+    } finally {
+      Reflect.deleteProperty(globalThis, "localStorage");
+    }
+  });
+
   it("doesn't pin a wallet with no known change", async () => {
     const fetch = reply(none);
     global.fetch = fetch;
