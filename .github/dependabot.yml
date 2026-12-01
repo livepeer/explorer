@@ -19,6 +19,28 @@ updates:
           - patch
     open-pull-requests-limit: 5
 
+  # The long-lived next branch deploys on its own, so it needs the same
+  # minor and patch bumps. Majors arrive when main is merged into it.
+  # Security updates and alerts only ever cover the default branch.
+  - package-ecosystem: npm
+    directory: /
+    target-branch: next
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+      semver-patch-days: 3
+    groups:
+      minor-and-patch:
+        applies-to: version-updates
+        update-types:
+          - minor
+          - patch
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - version-update:semver-major
+
   - package-ecosystem: github-actions
     directory: /
     schedule:
