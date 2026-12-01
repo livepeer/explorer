@@ -131,8 +131,8 @@ importers:
         specifier: ^7.8.0
         version: 7.8.0(react@19.3.1)
       react-timer-hook:
-        specifier: ^3.0.8
-        version: 3.0.8(react@19.3.1)
+        specifier: ^4.0.9
+        version: 4.0.9(react@19.3.1)
       react-use:
         specifier: ^17.6.1
         version: 17.6.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -8679,8 +8679,8 @@ packages:
     peerDependencies:
       react: ^16.8.3 || ^17.0.0-0 || ^18.0.0
 
-  react-timer-hook@3.0.8:
-    resolution: {integrity: sha512-bi2e7DhPBU1MRPU4ZHaVqBmgM9e2HK0ae8O2AIqwqjcPo4/qR7lVGQonOQLAKOZPQCJSYfV8F5aBWzOLXElzqQ==}
+  react-timer-hook@4.0.9:
+    resolution: {integrity: sha512-8k/X9pQ3XzuCdCBvPUCpBwOJFP2U5yW9NWjJJGi80mMKyK0IQYfeAKVrGibmSQB88N4qj14t9ABm1Rph5+EZjQ==}
     peerDependencies:
       react: '>=16.8.0'
 
@@ -21638,7 +21638,7 @@ snapshots:
     dependencies:
       react: 19.3.1
 
-  react-timer-hook@3.0.8(react@19.3.1):
+  react-timer-hook@4.0.9(react@19.3.1):
     dependencies:
       react: 19.3.1
 
