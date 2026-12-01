@@ -19,17 +19,22 @@ updates:
           - patch
     open-pull-requests-limit: 5
 
-  # The long-lived next branch deploys on its own, so it needs the same
-  # minor and patch bumps. Majors arrive when main is merged into it.
-  # Security updates and alerts only ever cover the default branch.
+  # next is the v2 production deploy. Security updates and alerts only
+  # cover the default branch, so run daily to pick up fixes quickly.
+  # Majors arrive when main is merged into it.
   - package-ecosystem: npm
     directory: /
     target-branch: next
     schedule:
-      interval: weekly
+      interval: daily
     cooldown:
       default-days: 7
       semver-patch-days: 3
+      # Vercel blocks deploys on vulnerable versions of these, so skip the wait.
+      exclude:
+        - next
+        - react
+        - react-dom
     groups:
       minor-and-patch:
         applies-to: version-updates
