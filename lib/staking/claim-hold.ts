@@ -64,7 +64,7 @@ export function settlesEarly(
 
 /** The warning before reward: what it costs, and when it won't. */
 export function missesRewardsMessage(orchestrator: string) {
-  return `${orchestrator} hasn't called reward yet this round. If you do this now, you'll miss this round's rewards. Wait until it has to keep them.`;
+  return `${orchestrator} hasn't called reward yet this round. If you do this now, you'll miss this round's rewards and later fees. Wait until it has to keep the rewards.`;
 }
 
 /**

@@ -78,7 +78,7 @@ describe("settlesEarly", () => {
 describe("missesRewardsMessage", () => {
   it("names the orchestrator and when to act instead", () => {
     expect(missesRewardsMessage("o.eth")).toMatch(
-      /^o\.eth hasn't called reward.*Wait until it has to keep them\.$/
+      /^o\.eth hasn't called reward.*later fees\. Wait until it has to keep the rewards\.$/
     );
   });
 });

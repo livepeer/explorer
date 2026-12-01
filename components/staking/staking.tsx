@@ -75,7 +75,7 @@ import {
 } from "@/lib/analytics";
 import { useL1Lpt } from "@/lib/bridge/withdrawals";
 import { cn } from "@/lib/cn";
-import { L2_CHAIN, L2_MIGRATOR, txUrl } from "@/lib/config";
+import { L2_CHAIN, L2_MIGRATOR, PROTOCOL_CONTRACTS, txUrl } from "@/lib/config";
 import {
   formatDuration,
   formatETH,
@@ -887,17 +887,18 @@ function StakingFlow({
     ownDelegateEns ?? (ownDelegate ? shortAddress(ownDelegate) : "");
   // The round from the chain, like the rest: the subgraph's can be the last
   // one for a minute after it turns, which would read as settled already.
-  const rounds = useProtocolContract("RoundsManager");
+  // At its pinned address: only read, so it needn't wait on the registry,
+  // and it can't be skipped while that's being looked up.
   const {
     data: chainRound,
     isError: roundUnread,
     isLoading: roundLoading,
   } = useReadContract({
-    address: rounds,
+    address: PROTOCOL_CONTRACTS.RoundsManager,
     abi: roundsManager,
     functionName: "currentRound",
     chainId: L2_CHAIN.id,
-    query: { ...LIVE_READ, enabled: Boolean((claiming || settling) && rounds) },
+    query: { ...LIVE_READ, enabled: claiming || settling },
   });
   const currentRound =
     chainRound != null
