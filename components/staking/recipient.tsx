@@ -97,7 +97,7 @@ export function RecipientPicker({
           ref={inputRef}
           autoFocus={autoFocus}
           id={id}
-          placeholder="Wallet, address or ENS name"
+          placeholder="Choose a wallet, or paste an address or ENS name"
           aria-invalid={typed.invalid || isSelf}
           className="h-full w-full min-w-0 bg-transparent pr-9 pl-3 text-ui-body outline-none placeholder:text-muted-foreground"
         />

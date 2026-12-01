@@ -620,7 +620,7 @@ function PendingNotice({
 
 /**
  * What an action gives up by settling this round's earnings: a warning when
- * that's the round's rewards, a line when it's only the fees still to come.
+ * that's the round's rewards, a note when it's only the fees still to come.
  */
 function SettleNote({
   warning,
@@ -632,7 +632,7 @@ function SettleNote({
   return (
     <>
       {warning && <Notice tone="warning">{warning}</Notice>}
-      {fees && <p className="text-ui-caption text-muted-foreground">{fees}</p>}
+      {fees && <Notice>{fees}</Notice>}
     </>
   );
 }
@@ -1675,12 +1675,9 @@ function StakingFlow({
           ? stakeWith(fromWei(receiverBonded), receiverDelegate)
           : "No stake · not in your portfolio";
       };
-      // One box at most, for what could change your mind; what's just so is
-      // one line under it. A receiver already with the same orchestrator
-      // needs neither: its row says where its stake is.
+      // Where it lands and what it costs, in one box.
       const landing =
         receiver && landsWith && !unauthorized && !blocked ? landsWith : null;
-      const joins = Boolean(landing && receiverFresh);
       const elsewhere = Boolean(
         landing && !receiverFresh && landing !== currentDelegate?.toLowerCase()
       );
@@ -1693,7 +1690,7 @@ function StakingFlow({
       });
       title = "Transfer stake";
       description =
-        "Moves delegated LPT to another wallet without undelegating, so it keeps earning.";
+        "Transfers delegated LPT to another wallet without undelegating, so there's no unlock period and it keeps earning. Only the receiving wallet can transfer it back.";
       cta = "Transfer";
       successTitle = "Stake transferred";
       canRun =
@@ -1711,22 +1708,22 @@ function StakingFlow({
           {pendingDelegator && (
             <PendingNotice nextRoundIn={nextRoundIn} verb="transfer it" />
           )}
-          <div className="divide-y divide-hairline rounded-lg border border-hairline">
-            <div className="flex items-center gap-2.5 px-3 py-2.5">
-              <span className="w-9 shrink-0 text-ui-caption text-muted-foreground">
-                From
-              </span>
+          <div className="flex flex-col gap-1.5">
+            <div className="text-ui-caption text-muted-foreground">From</div>
+            <div className="flex items-center gap-2.5 rounded-lg border border-hairline px-3 py-2.5">
               <RecipientRow
                 recipient={{ address: signer, label: sender?.label }}
                 status={stakeWith(max, action.delegate)}
               />
             </div>
-            <div className="px-3 py-2.5">
-              <div className="flex items-center gap-2.5">
-                <span className="w-9 shrink-0 text-ui-caption text-muted-foreground">
-                  To
-                </span>
-                {picked ? (
+            <ArrowDown
+              aria-hidden="true"
+              className="my-0.5 ml-[21px] size-3.5 text-subtle-foreground"
+            />
+            <div className="text-ui-caption text-muted-foreground">To</div>
+            {picked ? (
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center gap-2.5 rounded-lg border border-hairline px-3 py-2.5">
                   <RecipientRow
                     recipient={{ ...picked, label: toLabel }}
                     status={status(picked)}
@@ -1735,28 +1732,24 @@ function StakingFlow({
                       setVouched(false);
                     }}
                   />
-                ) : (
-                  <div className="min-w-0 flex-1">
-                    <RecipientPicker
-                      wallets={receivers}
-                      exclude={signer}
-                      status={status}
-                      onSelect={(r) => {
-                        setPicked(r);
-                        setVouched(false);
-                      }}
-                    />
-                  </div>
-                )}
-              </div>
-              {/* The whole address, checksummed: a shortened one is easy to
-                imitate, and this is where the stake goes for good. */}
-              {picked && (
-                <div className="mt-2 font-mono text-ui-caption break-all text-muted-foreground">
+                </div>
+                {/* The whole address, checksummed: a shortened one is easy
+                    to imitate, and this is where the stake goes for good. */}
+                <div className="font-mono text-ui-caption break-all text-muted-foreground">
                   {getAddress(picked.address)}
                 </div>
-              )}
-            </div>
+              </div>
+            ) : (
+              <RecipientPicker
+                wallets={receivers}
+                exclude={signer}
+                status={status}
+                onSelect={(r) => {
+                  setPicked(r);
+                  setVouched(false);
+                }}
+              />
+            )}
           </div>
           <AmountField
             value={amount}
@@ -1779,29 +1772,32 @@ function StakingFlow({
             </Notice>
           ) : blocked ? (
             <Notice tone="warning">{blocked}</Notice>
-          ) : elsewhere || (cleared && settleWarning) ? (
-            <Notice tone="warning">
-              {elsewhere && (
+          ) : landing || (cleared && (settleWarning || missesFees)) ? (
+            <Notice
+              tone={
+                elsewhere || (cleared && settleWarning) ? "warning" : undefined
+              }
+            >
+              {!landing ? null : receiverFresh ? (
                 <>
-                  {toName} is delegated to{" "}
-                  <OrchestratorName address={landsWith!} />, so the stake goes
-                  there, not to <OrchestratorName address={action.delegate} />.{" "}
-                </>
-              )}
-              {cleared && settleWarning}
-            </Notice>
-          ) : null}
-          {!unauthorized && !blocked && (joins || (cleared && missesFees)) && (
-            <p className="text-ui-caption text-muted-foreground">
-              {joins && (
-                <>
-                  It stays with <OrchestratorName address={landsWith!} /> and
+                  It stays with <OrchestratorName address={landing} /> and
                   starts earning in {toName} from the next round.{" "}
                 </>
+              ) : elsewhere ? (
+                <>
+                  {toName} is delegated to{" "}
+                  <OrchestratorName address={landing} />, so the stake goes
+                  there, not to <OrchestratorName address={action.delegate} />.{" "}
+                </>
+              ) : (
+                <>
+                  It&apos;s added to {toName}&apos;s stake with{" "}
+                  <OrchestratorName address={landing} />.{" "}
+                </>
               )}
-              {cleared && missesFees}
-            </p>
-          )}
+              {cleared && settleWarning} {cleared && missesFees}
+            </Notice>
+          ) : null}
           {picked && (
             <label className="flex cursor-pointer items-start gap-2.5 text-ui-caption text-muted-foreground">
               <input
@@ -1811,7 +1807,8 @@ function StakingFlow({
                 className="mt-0.5 size-4 shrink-0 cursor-pointer accent-(--primary)"
               />
               <span>
-                I control {toName}. Only it can transfer this stake back.
+                I control {toName}. Stake transferred there can only be
+                transferred back from it, and this can&apos;t be undone.
               </span>
             </label>
           )}
