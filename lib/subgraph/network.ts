@@ -11,7 +11,7 @@ import {
   withVoteTotals,
 } from "@/lib/governance/chain-votes";
 import type { GovernanceHistory } from "@/lib/governance/participation";
-import { PoolHistory, PRECISE } from "@/lib/portfolio/compute";
+import { PoolHistory, stakeAt } from "@/lib/portfolio/compute";
 
 import { isActiveInRound } from "./active";
 import { paginate, querySubgraph } from "./client";
@@ -744,8 +744,8 @@ const ORCHESTRATOR = /* GraphQL */ `
 type RawDelegatorRow = {
   id: string;
   bondedAmount: string;
-  shares: string;
   startRound: string;
+  lastClaimRound: { id: string } | null;
 };
 
 /** Every delegator with stake, walked by id: an orchestrator can have more
@@ -763,8 +763,10 @@ const ORCHESTRATOR_DELEGATORS = /* GraphQL */ `
     ) {
       id
       bondedAmount
-      shares
       startRound
+      lastClaimRound {
+        id
+      }
     }
   }
 `;
@@ -826,7 +828,7 @@ export async function fetchOrchestrator(
   if (!data.transcoder) return null;
 
   const history = new PoolHistory(rawPools.map(toPoolPoint));
-  const latestCrf = history.latest()?.crf ?? 0n;
+  const latestRound = history.latest()?.round;
   const pools = rawPools
     .map((p) => {
       const round = Number(p.round.id);
@@ -859,15 +861,17 @@ export async function fetchOrchestrator(
     totalStakeWei: decimalToWei(data.transcoder.totalStake),
     selfStakeWei: decimalToWei(data.transcoder.delegator?.bondedAmount),
     delegatorCount: delegators.length,
-    // Current stake is shares at the latest factor; `bondedAmount` is only
-    // as fresh as each delegator's last claim.
+    // `bondedAmount` is only as fresh as each delegator's last claim; this is
+    // the contract's current stake, less an orchestrator's own commission.
     delegatorList: delegators
       .map((d) => {
-        const shares = BigInt(d.shares || "0");
-        const bondedWei =
-          latestCrf > 0n && shares > 0n
-            ? (shares * latestCrf) / PRECISE
-            : decimalToWei(d.bondedAmount);
+        const claimed = Number(d.lastClaimRound?.id ?? d.startRound);
+        const bondedWei = stakeAt(
+          history,
+          decimalToWei(d.bondedAmount),
+          claimed,
+          latestRound ?? claimed
+        );
         return {
           id: d.id,
           bondedAmount: fromWei(bondedWei),

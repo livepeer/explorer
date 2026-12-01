@@ -53,28 +53,26 @@ const pools = new Map([
 const preClaimSnapshots = (
   claims: StakeClaim[],
   known: typeof migrations,
-  snapshots: Parameters<typeof preClaimHistories>[2],
-  poolHistories: typeof pools
-) => fromHistories(preClaimHistories(claims, known, snapshots), poolHistories);
+  snapshots: Parameters<typeof preClaimHistories>[2]
+) => fromHistories(preClaimHistories(claims, known, snapshots));
 
 describe("preClaimSnapshots", () => {
-  it("holds the snapshot stake as pool shares from the migration", () => {
-    const [s] = preClaimSnapshots([claim], migrations, [], pools);
+  it("holds the snapshot stake as a position from the migration", () => {
+    const [s] = preClaimSnapshots([claim], migrations, []);
     expect(s).toMatchObject({ account: "0xme", delegate: ORCH, round: 10 });
-    // 100 LPT at a factor of 2 → 50 shares.
-    expect(s.shares).toBe(50n * E18);
+    expect(s.bondedAmount).toBe(100n * E18);
   });
 
   it("skips claims from orchestrators that never migrated", () => {
     const orphan = { ...claim, l1Delegate: "0xnowhere" };
-    expect(preClaimSnapshots([orphan], migrations, [], pools)).toEqual([]);
+    expect(preClaimSnapshots([orphan], migrations, [])).toEqual([]);
   });
 
   it("skips accounts that already had Arbitrum stake before claiming", () => {
     const earlier = [
-      { account: "0xme", delegate: NEW, round: 12, shares: E18 },
+      { account: "0xme", delegate: NEW, round: 12, bondedAmount: E18 },
     ];
-    expect(preClaimSnapshots([claim], migrations, earlier, pools)).toEqual([]);
+    expect(preClaimSnapshots([claim], migrations, earlier)).toEqual([]);
   });
 
   it("starts history at the migration, with rewards until the claim", () => {
@@ -83,17 +81,17 @@ describe("preClaimSnapshots", () => {
       account: "0xme",
       delegate: NEW,
       round: 20,
-      shares: 120n * E18,
+      bondedAmount: 120n * E18,
     };
     const snapshots = [
-      ...preClaimSnapshots([claim], migrations, [claimed], pools),
+      ...preClaimSnapshots([claim], migrations, [claimed]),
       claimed,
     ];
     const { series } = computeAccount({
       account: {
         id: "0xme",
         delegate: NEW,
-        shares: 120n * E18,
+        bondedAmount: 120n * E18,
         fees: 0n,
         lastClaimRound: 20,
       },

@@ -356,6 +356,9 @@ export function generate({
 
   const delegators = new Map();
   const snapshots = [];
+  // EarningsClaimed events; only self-claims are modelled, each before its
+  // round's reward call (the other wallets' claims all come after theirs).
+  const earningsClaims = [];
   const locks = [];
   const events = [];
 
@@ -578,6 +581,7 @@ export function generate({
     let shares = 0n;
     let commission = 0n;
     let feeCommission = 0n;
+    let lastClaimed = R0 + 2;
     const poolsO = new Map(pools.get(id).map((p) => [p.round, p]));
     for (let r = R0 + 2; r <= CUR; r++) {
       if (claimSet.has(r)) {
@@ -598,9 +602,20 @@ export function generate({
           );
         } else {
           const stake = stakeOf(shares, id, r - 1) + commission;
+          earningsClaims.push({
+            id: `${id}-${r}-0`,
+            delegator: id,
+            delegate: id,
+            round: r,
+            rewardTokens: weiToDec(stake - stakeOf(shares, id, lastClaimed)),
+            fees: weiToDec(
+              feesBetween(shares, id, lastClaimed, r - 1) + feeCommission
+            ),
+          });
           shares = sharesFor(stake, id, r);
         }
         snap(id, id, r, shares, ts);
+        lastClaimed = r;
         commission = 0n;
         feeCommission = 0n;
       }
@@ -1037,6 +1052,7 @@ export function generate({
     pools,
     transcoders,
     delegators,
+    earningsClaims,
     snapshots: snapshots.sort((a, b) =>
       a.id < b.id ? -1 : a.id > b.id ? 1 : 0
     ),

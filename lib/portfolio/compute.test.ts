@@ -5,11 +5,15 @@ import {
   averageStakeSince,
   computeAccount,
   computePortfolio,
+  type EarningsClaim,
   PoolHistory,
   type PoolPoint,
   PRECISE,
   projectEarnings,
+  type RewardCall,
   type RoundPoint,
+  type Snapshot,
+  stakeAt,
   trailingCommission,
   trailingFeeRate,
   trailingRoundRate,
@@ -44,6 +48,11 @@ const D = "0xorch-d";
 const E = "0xorch-e";
 const A = "0xalice";
 
+const at = (block: number) => ({ block, logIndex: 0 });
+const claimed = (
+  c: Pick<EarningsClaim, "account" | "round" | "order"> & Partial<EarningsClaim>
+): EarningsClaim => ({ delegate: D, rewards: 0n, fees: 0n, ...c });
+
 describe("computeAccount", () => {
   it("reconstructs stake and rewards from CRF growth", () => {
     const pools = new Map([
@@ -61,11 +70,13 @@ describe("computeAccount", () => {
       account: {
         id: A,
         delegate: D,
-        shares: lpt(100),
+        bondedAmount: lpt(100),
         fees: 0n,
         lastClaimRound: 10,
       },
-      snapshots: [{ account: A, delegate: D, round: 10, shares: lpt(100) }],
+      snapshots: [
+        { account: A, delegate: D, round: 10, bondedAmount: lpt(100) },
+      ],
       pools,
       rounds: rounds(8, 13),
     });
@@ -87,12 +98,12 @@ describe("computeAccount", () => {
       account: {
         id: A,
         delegate: D,
-        shares: lpt(10_000),
+        bondedAmount: lpt(10_000),
         fees: 0n,
         lastClaimRound: 4000,
       },
       snapshots: [
-        { account: A, delegate: D, round: 4000, shares: lpt(10_000) },
+        { account: A, delegate: D, round: 4000, bondedAmount: lpt(10_000) },
       ],
       pools,
       rounds: rounds(4000, 4001),
@@ -100,7 +111,7 @@ describe("computeAccount", () => {
     const last = result.series[result.series.length - 1];
     expect(+last.stake.toFixed(6)).toBe(10_003);
     expect(+last.rewards.toFixed(6)).toBe(3);
-    // Before the first pool, the stake is the shares, not 0.
+    // Before the first pool, the stake is what was bonded, not 0.
     expect(result.series[0].stake).toBe(10_000);
   });
 
@@ -109,11 +120,13 @@ describe("computeAccount", () => {
       account: {
         id: A,
         delegate: D,
-        shares: lpt(250),
+        bondedAmount: lpt(250),
         fees: 0n,
         lastClaimRound: 10,
       },
-      snapshots: [{ account: A, delegate: D, round: 10, shares: lpt(250) }],
+      snapshots: [
+        { account: A, delegate: D, round: 10, bondedAmount: lpt(250) },
+      ],
       pools: new Map(),
       rounds: rounds(10, 12),
     });
@@ -142,19 +155,19 @@ describe("computeAccount", () => {
         ]),
       ],
     ]);
-    // Alice holds 100 shares with D; at round 12 she transfers her 110 LPT
-    // to E, where 110 LPT at CRF 2.2 is 50 shares.
+    // Alice bonds 100 LPT to D; at round 12 she transfers her 110 LPT
+    // to E, at a factor of 2.2.
     const result = computeAccount({
       account: {
         id: A,
         delegate: E,
-        shares: lpt(50),
+        bondedAmount: lpt(110),
         fees: 0n,
         lastClaimRound: 12,
       },
       snapshots: [
-        { account: A, delegate: D, round: 10, shares: lpt(100) },
-        { account: A, delegate: E, round: 12, shares: lpt(50) },
+        { account: A, delegate: D, round: 10, bondedAmount: lpt(100) },
+        { account: A, delegate: E, round: 12, bondedAmount: lpt(110) },
       ],
       pools,
       rounds: rounds(10, 13),
@@ -177,13 +190,13 @@ describe("computeAccount", () => {
       account: {
         id: A,
         delegate: D,
-        shares: lpt(40),
+        bondedAmount: lpt(40),
         fees: 0n,
         lastClaimRound: 11,
       },
       snapshots: [
-        { account: A, delegate: D, round: 10, shares: lpt(100) },
-        { account: A, delegate: D, round: 11, shares: lpt(40) },
+        { account: A, delegate: D, round: 10, bondedAmount: lpt(100) },
+        { account: A, delegate: D, round: 11, bondedAmount: lpt(40) },
       ],
       pools,
       rounds: rounds(10, 12),
@@ -200,7 +213,7 @@ describe("computeAccount", () => {
         D,
         new PoolHistory([
           pool(10, 1, { cff: 0n }),
-          // 0.001 ETH per share-unit of PRECISE → 100 shares earn 0.1 ETH
+          // 0.001 ETH per LPT → 100 LPT earns 0.1 ETH
           pool(11, 1, { cff: PRECISE / 1000n }),
         ]),
       ],
@@ -209,11 +222,13 @@ describe("computeAccount", () => {
       account: {
         id: A,
         delegate: D,
-        shares: lpt(100),
+        bondedAmount: lpt(100),
         fees: E18 / 2n,
         lastClaimRound: 10,
       },
-      snapshots: [{ account: A, delegate: D, round: 10, shares: lpt(100) }],
+      snapshots: [
+        { account: A, delegate: D, round: 10, bondedAmount: lpt(100) },
+      ],
       pools,
       rounds: rounds(10, 11),
     });
@@ -245,16 +260,18 @@ describe("computeAccount", () => {
       account: {
         id: D,
         delegate: D,
-        shares: lpt(100),
+        bondedAmount: lpt(100),
         fees: 0n,
         lastClaimRound: 10,
         pendingRewardCommission: lpt(2),
       },
-      snapshots: [{ account: D, delegate: D, round: 10, shares: lpt(100) }],
+      snapshots: [
+        { account: D, delegate: D, round: 10, bondedAmount: lpt(100) },
+      ],
       pools,
       rounds: rounds(10, 12),
     });
-    // Round 11: 0.9 on shares + 1 commission. Round 12: 0.9 + 1 + 9·1/1000.
+    // Round 11: 0.9 on stake + 1 commission. Round 12: 0.9 + 1 + 9·1/1000.
     expect(result.series[1].rewards).toBeCloseTo(1.9, 6);
     expect(result.series[2].rewards).toBeCloseTo(1.909, 6);
     // Only the reward cut is commission; the 0.009 earned by staked
@@ -286,47 +303,455 @@ describe("computeAccount", () => {
         ]),
       ],
     ]);
-    const run = (claim: { shares: bigint; bondedAmount: bigint }) =>
+    const run = (claimBlock: number, bondedAmount: bigint) =>
       computeAccount({
         account: {
           id: D,
           delegate: D,
-          shares: claim.shares,
+          bondedAmount,
           fees: 0n,
           lastClaimRound: 11,
           pendingRewardCommission: 0n,
         },
         snapshots: [
-          { account: D, delegate: D, round: 10, shares: lpt(100) },
-          { account: D, delegate: D, round: 11, ...claim },
+          { account: D, delegate: D, round: 10, bondedAmount: lpt(100) },
+          { account: D, delegate: D, round: 11, bondedAmount },
         ],
+        claims: [
+          claimed({
+            account: D,
+            round: 11,
+            order: at(claimBlock),
+            rewards: bondedAmount - lpt(100),
+          }),
+        ],
+        rewardCalls: [{ delegate: D, round: 11, order: at(1100) }],
         pools,
         rounds: rounds(10, 12),
       });
 
     it("doesn't count the round's commission again after a claim that included it", () => {
-      // Claimed after the call: 100.9 on shares plus the 1 LPT cut, bonded
+      // Claimed after the call: 100.9 on stake plus the 1 LPT cut, bonded
       // at round 11's final factor.
-      const bonded = lpt(101.9);
-      const result = run({
-        bondedAmount: bonded,
-        shares: (bonded * PRECISE) / factor(1.009),
-      });
+      const result = run(1101, lpt(101.9));
       // Only round 12's cut is still pending.
       expect(result.series[2].stake).toBeCloseTo(
         (101.9 * 1.018) / 1.009 + 1,
         6
       );
-      // Round 11 still earned its cut once.
+      // Round 11 still earned its cut once, and its yield.
       expect(result.series[1].commission).toBeCloseTo(1, 6);
+      expect(result.series[1].rewards).toBeCloseTo(1.9, 6);
+      // No principal moved: the claim only turned earnings into stake.
+      expect(result.series[1].stake).toBeCloseTo(101.9, 6);
     });
 
-    it("keeps the round's commission pending after a claim before its call", () => {
-      // Claimed before the call: bonded at round 10's factor, no cut yet.
-      const result = run({ bondedAmount: lpt(100), shares: lpt(100) });
-      // Round 11's cut, then round 12's plus 9·1/1000 earned by the first.
+    it("keeps the round's commission pending, and only forfeits the stake's own reward, after a claim before its call", () => {
+      const result = run(1099, lpt(100));
+      expect(result.series[1].rewards).toBeCloseTo(1, 6);
+      expect(result.series[1].commission).toBeCloseTo(1, 6);
+      expect(result.series[1].stake).toBeCloseTo(101, 6);
+      // 100 LPT restarted at 11's final factor, plus 11's cut and 12's, plus
+      // 9·1/1000 earned by the first.
+      expect(result.series[2].stake).toBeCloseTo(
+        (100 * 1.018) / 1.009 + 2.009,
+        6
+      );
+    });
+
+    it("counts what staked commission earned in a round it was claimed after", () => {
+      // 12's claim comes after its call, which paid 0.009 on 11's 1 LPT cut.
+      const result = computeAccount({
+        account: {
+          id: D,
+          delegate: D,
+          bondedAmount: lpt(103.809),
+          fees: 0n,
+          lastClaimRound: 12,
+        },
+        snapshots: [
+          { account: D, delegate: D, round: 10, bondedAmount: lpt(100) },
+          { account: D, delegate: D, round: 12, bondedAmount: lpt(103.809) },
+        ],
+        claims: [
+          claimed({
+            account: D,
+            round: 12,
+            order: at(1201),
+            rewards: lpt(3.809),
+          }),
+        ],
+        rewardCalls: [{ delegate: D, round: 12, order: at(1200) }],
+        pools,
+        rounds: rounds(10, 12),
+      });
+      expect(result.series[2].rewards).toBeCloseTo(1.909, 6);
+      expect(result.series[2].stake).toBeCloseTo(103.809, 6);
+    });
+
+    it("isn't reset by a delegator's claim", () => {
+      const result = computeAccount({
+        account: {
+          id: D,
+          delegate: D,
+          bondedAmount: lpt(100),
+          fees: 0n,
+          lastClaimRound: 10,
+        },
+        snapshots: [
+          { account: D, delegate: D, round: 10, bondedAmount: lpt(100) },
+        ],
+        claims: [claimed({ account: A, round: 12, order: at(1199) })],
+        rewardCalls: [{ delegate: D, round: 12, order: at(1200) }],
+        pools,
+        rounds: rounds(10, 12),
+      });
       expect(result.series[2].stake).toBeCloseTo(101.8 + 2.009, 6);
     });
+  });
+});
+
+describe("claims around the reward call", () => {
+  // +10% in rounds 11 and 12; round 11's reward call is at block 1100.
+  const pools = new Map([
+    [D, new PoolHistory([pool(10, 1), pool(11, 1.1), pool(12, 1.21)])],
+    [E, new PoolHistory([pool(10, 1), pool(11, 2), pool(12, 2.2)])],
+  ]);
+  const rewardCalls: RewardCall[] = [
+    { delegate: D, round: 11, order: at(1100) },
+    { delegate: E, round: 11, order: at(1050) },
+  ];
+  const bonded: Snapshot = {
+    account: A,
+    delegate: D,
+    round: 10,
+    bondedAmount: lpt(100),
+  };
+  const run = ({
+    claim,
+    after,
+    delegate = D,
+    recorded = true,
+    calls = rewardCalls,
+  }: {
+    claim: EarningsClaim;
+    /** Bonded stake at the end of round 11. */
+    after: bigint;
+    delegate?: string | null;
+    /** Whether the deployment wrote a snapshot for round 11. */
+    recorded?: boolean;
+    calls?: RewardCall[];
+  }) =>
+    computeAccount({
+      account: {
+        id: A,
+        delegate,
+        bondedAmount: after,
+        fees: 0n,
+        lastClaimRound: 11,
+      },
+      snapshots: recorded
+        ? [bonded, { account: A, delegate, round: 11, bondedAmount: after }]
+        : [bonded],
+      claims: [claim],
+      rewardCalls: calls,
+      pools,
+      rounds: rounds(10, 12),
+    });
+  const stakes = (r: ReturnType<typeof run>) => r.series.map((p) => p.stake);
+  const rewards = (r: ReturnType<typeof run>) => r.series.map((p) => p.rewards);
+  const before = claimed({ account: A, round: 11, order: at(1099) });
+  const afterCall = claimed({
+    account: A,
+    round: 11,
+    order: at(1101),
+    rewards: lpt(10),
+  });
+
+  it("forfeits the round's reward on an ordinary claim before the call", () => {
+    const result = run({ claim: before, after: lpt(100) });
+    expect(result.pendingStake).toBe(lpt(110));
+    expect(stakes(result)).toEqual([100, 100, 110]);
+    expect(rewards(result)).toEqual([0, 0, 10]);
+  });
+
+  it("keeps the reward on an ordinary claim after the call", () => {
+    const result = run({ claim: afterCall, after: lpt(110) });
+    expect(result.pendingStake).toBe(lpt(121));
+    expect(rewards(result)).toEqual([0, 10, 11]);
+  });
+
+  it("forfeits the reward when bonding before the call", () => {
+    const result = run({ claim: before, after: lpt(150) });
+    expect(result.pendingStake).toBe(lpt(165));
+    expect(rewards(result)).toEqual([0, 0, 15]);
+  });
+
+  it("keeps the reward when bonding after the call", () => {
+    const result = run({ claim: afterCall, after: lpt(160) });
+    expect(result.pendingStake).toBe(lpt(176));
+    expect(rewards(result)).toEqual([0, 10, 16]);
+  });
+
+  it("stays forfeited when a bond follows the call in the same round", () => {
+    // The bond claims nothing, and its snapshot replaces the claim's.
+    const result = run({ claim: before, after: lpt(150) });
+    expect(result.pendingStake).toBe(lpt(165));
+    expect(result.series[1]).toMatchObject({ stake: 150, rewards: 0 });
+  });
+
+  it("orders events of one block by log index", () => {
+    const order = { block: 1100, logIndex: 7 };
+    const calls = [{ delegate: D, round: 11, order }];
+    const claimAt = (logIndex: number, rewards = 0n) =>
+      claimed({
+        account: A,
+        round: 11,
+        order: { block: 1100, logIndex },
+        rewards,
+      });
+    const first = run({ claim: claimAt(6), after: lpt(100), calls });
+    expect(rewards(first)[1]).toBe(0);
+    // Numerically after 7, though not as text.
+    const second = run({
+      claim: claimAt(10, lpt(10)),
+      after: lpt(110),
+      calls,
+    });
+    expect(rewards(second)[1]).toBe(10);
+  });
+
+  it("orders a switch against the old orchestrator's call", () => {
+    // After E's call (1050) but before D's (1100): D's reward is forfeited,
+    // and E's, which the stake wasn't in, isn't earned.
+    const early = run({ claim: before, after: lpt(100), delegate: E });
+    expect(stakes(early)).toEqual([100, 100, 110]);
+    expect(rewards(early)).toEqual([0, 0, 10]);
+    const late = run({ claim: afterCall, after: lpt(110), delegate: E });
+    expect(stakes(late)).toEqual([100, 110, 121]);
+    expect(rewards(late)).toEqual([0, 10, 11]);
+  });
+
+  it("orders a full unbond against the call too", () => {
+    const early = run({ claim: before, after: 0n, delegate: null });
+    expect(stakes(early)).toEqual([100, 0, 0]);
+    expect(rewards(early)).toEqual([0, 0, 0]);
+    const late = run({ claim: afterCall, after: 0n, delegate: null });
+    expect(rewards(late)).toEqual([0, 10, 0]);
+    expect(late.pendingStake).toBe(0n);
+  });
+
+  it("rebuilds the snapshot a deployment didn't write for a claim", () => {
+    for (const [claim, after] of [
+      [before, lpt(100)],
+      [afterCall, lpt(110)],
+    ] as const) {
+      const result = run({ claim, after, recorded: false });
+      expect(result).toEqual(run({ claim, after }));
+    }
+  });
+
+  it("rounds down twice, as the contract does", () => {
+    const third = PRECISE / 3n;
+    const history = new PoolHistory([
+      { ...pool(10, 1), crf: 3n * PRECISE },
+      { ...pool(11, 1), crf: 3n * PRECISE + third },
+    ]);
+    const amount = 123_456_789_012_345_678_901_234_567n;
+    const frac = ((3n * PRECISE + third) * PRECISE) / (3n * PRECISE);
+    const expected = (amount * frac) / PRECISE;
+    expect(stakeAt(history, amount, 10, 11)).toBe(expected);
+    expect(stakeAt(history, amount, 10, 10)).toBe(amount);
+  });
+
+  it("carries factors over missing pools", () => {
+    const sparse = new Map([
+      [D, new PoolHistory([pool(10, 1.5), pool(14, 3)])],
+    ]);
+    const result = computeAccount({
+      account: {
+        id: A,
+        delegate: D,
+        bondedAmount: lpt(100),
+        fees: 0n,
+        lastClaimRound: 12,
+      },
+      snapshots: [
+        { account: A, delegate: D, round: 12, bondedAmount: lpt(100) },
+      ],
+      pools: sparse,
+      rounds: rounds(12, 15),
+    });
+    expect(result.series.map((p) => p.stake)).toEqual([100, 100, 200, 200]);
+    expect(result.series.map((p) => p.rewards)).toEqual([0, 0, 100, 0]);
+    expect(result.pendingStake).toBe(lpt(200));
+  });
+
+  it("takes an unset factor to be 1, like the contract", () => {
+    const history = new PoolHistory([{ ...pool(10, 1), crf: 0n }]);
+    expect(stakeAt(history, lpt(5), 10, 10)).toBe(lpt(5));
+  });
+});
+
+describe("fees around a claim", () => {
+  // 0.1 ETH per 100 LPT in round 11 and again in 12.
+  const milli = PRECISE / 1000n;
+  const pools = (extra: Partial<PoolPoint> = {}) =>
+    new Map([
+      [
+        D,
+        new PoolHistory([
+          pool(10, 1),
+          pool(11, 1, { cff: milli, ...extra }),
+          pool(12, 1, { cff: 2n * milli }),
+        ]),
+      ],
+    ]);
+  const run = (id: string, fees: bigint, extra?: Partial<PoolPoint>) =>
+    computeAccount({
+      account: {
+        id,
+        delegate: D,
+        bondedAmount: lpt(100),
+        fees,
+        lastClaimRound: 11,
+      },
+      snapshots: [
+        { account: id, delegate: D, round: 10, bondedAmount: lpt(100) },
+        { account: id, delegate: D, round: 11, bondedAmount: lpt(100) },
+      ],
+      claims: [claimed({ account: id, round: 11, order: at(1100), fees })],
+      pools: pools(extra),
+      rounds: rounds(10, 12),
+    });
+
+  it("counts only what the claim paid in its round", () => {
+    // 0.04 of the round's 0.1 ETH had come in by the claim.
+    const paid = (E18 * 4n) / 100n;
+    const result = run(A, paid);
+    expect(result.series.map((p) => p.fees)).toEqual([0, 0.04, 0.1]);
+    expect(result.pendingFees).toBe(paid + E18 / 10n);
+  });
+
+  it("splits a self-claim between own fees and commission, which isn't forfeited", () => {
+    // 1 ETH in round 11, 50% kept: half the round's fees (0.05 own, 0.25
+    // commission) had come in by the claim.
+    const result = run(D, (E18 * 30n) / 100n, {
+      fees: E18,
+      feeShare: 500_000n,
+      totalStake: lpt(500),
+    });
+    expect(result.series[1].feeCommission).toBeCloseTo(0.5, 9);
+    expect(result.series[1].fees).toBeCloseTo(0.55, 9);
+  });
+
+  it("counts the fees staked commission earned, but not as fee cut", () => {
+    // 1 LPT of commission from round 11 is staked through round 12's 1 ETH
+    // of fees, half of it kept: 0.5 · 1/1000 earned by the commission.
+    const history = new PoolHistory([
+      pool(10, 1),
+      pool(11, 1, {
+        rewardTokens: lpt(10),
+        rewardCut: 100_000n,
+        totalStake: lpt(1000),
+      }),
+      pool(12, 1, { fees: E18, feeShare: 500_000n, totalStake: lpt(1000) }),
+    ]);
+    const { series } = computeAccount({
+      account: {
+        id: D,
+        delegate: D,
+        bondedAmount: lpt(100),
+        fees: 0n,
+        lastClaimRound: 10,
+      },
+      snapshots: [
+        { account: D, delegate: D, round: 10, bondedAmount: lpt(100) },
+      ],
+      pools: new Map([[D, history]]),
+      rounds: rounds(10, 12),
+    });
+    expect(series[2].feeCommission).toBeCloseTo(0.5, 12);
+    expect(series[2].fees).toBeCloseTo(0.5005, 12);
+  });
+
+  describe("a self-claim with commission staked", () => {
+    // 1 LPT of commission from round 11. Round 12's 1 ETH, half of it kept,
+    // pays 0.5 as fee cut, 0.05 on the 100 LPT and 0.0005 on the commission.
+    const history = new PoolHistory([
+      pool(10, 1),
+      pool(11, 1, {
+        rewardTokens: lpt(10),
+        rewardCut: 100_000n,
+        totalStake: lpt(1000),
+      }),
+      pool(12, 1, {
+        cff: PRECISE / 2000n,
+        fees: E18,
+        feeShare: 500_000n,
+        totalStake: lpt(1000),
+      }),
+    ]);
+    const feesIn12 = (paid: number, claimBlock: number) =>
+      computeAccount({
+        account: {
+          id: D,
+          delegate: D,
+          bondedAmount: lpt(101),
+          fees: 0n,
+          lastClaimRound: 12,
+        },
+        snapshots: [
+          { account: D, delegate: D, round: 10, bondedAmount: lpt(100) },
+          { account: D, delegate: D, round: 12, bondedAmount: lpt(101) },
+        ],
+        claims: [
+          claimed({
+            account: D,
+            round: 12,
+            order: at(claimBlock),
+            rewards: lpt(1),
+            fees: lpt(paid),
+          }),
+        ],
+        rewardCalls: [{ delegate: D, round: 12, order: at(1200) }],
+        pools: new Map([[D, history]]),
+        rounds: rounds(10, 12),
+      }).series[2].fees;
+
+    it("keeps what the commission earned before a claim ahead of the reward call", () => {
+      expect(feesIn12(0.5505, 1199)).toBeCloseTo(0.5505, 12);
+      // Half the fees came first; the rest earns only the fee cut.
+      expect(feesIn12(0.27525, 1199)).toBeCloseTo(0.52525, 12);
+      expect(feesIn12(0, 1199)).toBeCloseTo(0.5, 12);
+    });
+
+    it("keeps earning on it after a claim that follows the reward call", () => {
+      expect(feesIn12(0.27525, 1201)).toBeCloseTo(0.5255, 12);
+    });
+  });
+
+  it("discounts fees by the factor the stake was bonded at", () => {
+    const history = new PoolHistory([
+      pool(10, 2, { cff: milli }),
+      pool(11, 2.2, { cff: 3n * milli }),
+    ]);
+    const result = computeAccount({
+      account: {
+        id: A,
+        delegate: D,
+        bondedAmount: lpt(100),
+        fees: 0n,
+        lastClaimRound: 10,
+      },
+      snapshots: [
+        { account: A, delegate: D, round: 10, bondedAmount: lpt(100) },
+      ],
+      pools: new Map([[D, history]]),
+      rounds: rounds(10, 11),
+    });
+    expect(result.pendingFees).toBe(E18 / 10n);
+    expect(result.series[1].fees).toBeCloseTo(0.1, 9);
   });
 });
 
@@ -338,12 +763,24 @@ describe("computePortfolio", () => {
     const B = "0xbob";
     const result = computePortfolio({
       accounts: [
-        { id: A, delegate: D, shares: lpt(100), fees: 0n, lastClaimRound: 10 },
-        { id: B, delegate: D, shares: lpt(300), fees: 0n, lastClaimRound: 10 },
+        {
+          id: A,
+          delegate: D,
+          bondedAmount: lpt(100),
+          fees: 0n,
+          lastClaimRound: 10,
+        },
+        {
+          id: B,
+          delegate: D,
+          bondedAmount: lpt(303),
+          fees: 0n,
+          lastClaimRound: 11,
+        },
       ],
       snapshots: [
-        { account: A, delegate: D, round: 10, shares: lpt(100) },
-        { account: B, delegate: D, round: 11, shares: lpt(300) },
+        { account: A, delegate: D, round: 10, bondedAmount: lpt(100) },
+        { account: B, delegate: D, round: 11, bondedAmount: lpt(303) },
       ],
       pools,
       rounds: rounds(10, 11, 2000),
