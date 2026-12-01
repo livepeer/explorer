@@ -1,4 +1,8 @@
-import { fetchThirdPartyBonders } from "./authorizations";
+import {
+  fetchThirdPartyBonders,
+  noteAuthorizationChange,
+  withAuthorization,
+} from "./authorizations";
 
 const WALLET = "0xAbC0000000000000000000000000000000000001";
 const reply = (body: unknown) =>
@@ -43,5 +47,53 @@ describe("fetchThirdPartyBonders", () => {
       ],
     });
     await expect(fetchThirdPartyBonders(WALLET)).rejects.toThrow("no field");
+  });
+});
+
+describe("after a known change", () => {
+  const OTHER = "0xAbC0000000000000000000000000000000000002";
+  const none = { data: { thirdPartyBonderAuthorizations: [] } };
+
+  it("reads the list as of the change's block or later", async () => {
+    noteAuthorizationChange(OTHER, 120n);
+    // An older block never moves it back.
+    noteAuthorizationChange(OTHER, 100);
+    const fetch = reply(none);
+    global.fetch = fetch;
+    await fetchThirdPartyBonders(OTHER);
+    const { query, variables } = JSON.parse(fetch.mock.calls[0][1].body);
+    expect(query).toContain("block: { number_gte: $minBlock }");
+    expect(variables.minBlock).toBe(120);
+  });
+
+  it("doesn't pin a wallet with no known change", async () => {
+    const fetch = reply(none);
+    global.fetch = fetch;
+    await fetchThirdPartyBonders(WALLET);
+    const { query, variables } = JSON.parse(fetch.mock.calls[0][1].body);
+    expect(query).not.toContain("number_gte");
+    expect(variables).not.toHaveProperty("minBlock");
+  });
+
+  it("is an error, not an empty list, when no indexer is there yet", async () => {
+    global.fetch = reply({
+      errors: [{ message: "missing block: 120, latest: 110" }],
+    });
+    await expect(fetchThirdPartyBonders(OTHER)).rejects.toThrow("missing");
+  });
+});
+
+describe("withAuthorization", () => {
+  const a = { bonder: "0xa", authorizedAt: 1 };
+  it("adds a wallet first, once", () => {
+    expect(withAuthorization([a], "0xB", true, 5)).toEqual([
+      { bonder: "0xb", authorizedAt: 5 },
+      a,
+    ]);
+    expect(withAuthorization([a], "0xA", true, 5)).toEqual([a]);
+    expect(withAuthorization(undefined, "0xB", true, 5)).toHaveLength(1);
+  });
+  it("removes a wallet", () => {
+    expect(withAuthorization([a], "0xA", false)).toEqual([]);
   });
 });

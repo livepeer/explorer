@@ -75,7 +75,9 @@ export function useThirdPartyBonders(address: string | null | undefined) {
     queryKey: ["third-party-bonders", account],
     queryFn: () => fetchThirdPartyBonders(account!),
     enabled: Boolean(account),
-    staleTime: 5 * MINUTE,
+    // Short: it decides whether a menu offers the list at all, and it
+    // changes from other wallets and other tabs.
+    staleTime: MINUTE / 2,
   });
 }
 
