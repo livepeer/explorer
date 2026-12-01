@@ -60,7 +60,7 @@
     "ethereumjs-util": "6.0.0",
     "ethers": "^5.8.0",
     "front-matter": "^4.0.2",
-    "fuse.js": "^6.6.2",
+    "fuse.js": "^7.5.0",
     "graphql": "^16.14.2",
     "hast-util-to-jsx-runtime": "^2.3.7",
     "livepeer": "^2.9.2",
