@@ -2,9 +2,9 @@ import {
   claimHeld,
   claimHeldMessage,
   isClaimHeldError,
-  receiverSettlesMessage,
+  missesFeesMessage,
+  missesRewardsMessage,
   settlesEarly,
-  settlesEarlyMessage,
 } from "./claim-hold";
 
 const held = {
@@ -75,15 +75,28 @@ describe("settlesEarly", () => {
   });
 });
 
-describe("settlesEarlyMessage", () => {
-  it("names the orchestrator and what waiting avoids", () => {
-    expect(settlesEarlyMessage("rewards", "o.eth")).toMatch(
-      /^o\.eth hasn't called reward this round\..*avoids missing the rewards\.$/
+describe("missesRewardsMessage", () => {
+  it("names the orchestrator and when to act instead", () => {
+    expect(missesRewardsMessage("o.eth")).toMatch(
+      /^o\.eth hasn't called reward.*Wait until it has to keep them\.$/
+    );
+  });
+});
+
+describe("missesFeesMessage", () => {
+  it("says who misses them, in one line", () => {
+    expect(missesFeesMessage({ you: true, left: "5h 2m" })).toBe(
+      "You'll miss your share of fees earned in the rest of this round (about 5h 2m left)."
+    );
+    expect(missesFeesMessage({ you: true, receiver: "Cold wallet" })).toBe(
+      "You and Cold wallet will each miss your share of fees earned in the rest of this round."
+    );
+    expect(missesFeesMessage({ you: false, receiver: "Cold wallet" })).toBe(
+      "Cold wallet will miss its share of fees earned in the rest of this round."
     );
   });
 
-  it("doesn't mention rewards when they're safe", () => {
-    expect(settlesEarlyMessage("fees", "o.eth")).not.toMatch(/reward/);
-    expect(receiverSettlesMessage("Cold wallet")).toContain("Cold wallet's");
+  it("is nothing when nobody does", () => {
+    expect(missesFeesMessage({ you: false })).toBeNull();
   });
 });

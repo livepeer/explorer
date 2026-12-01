@@ -65,6 +65,7 @@ import { SafeProposed } from "@/components/wallet/safe-proposed";
 import { bondingManager } from "@/lib/abis/BondingManager";
 import { l2Migrator } from "@/lib/abis/L2Migrator";
 import { livepeerToken } from "@/lib/abis/LivepeerToken";
+import { roundsManager } from "@/lib/abis/RoundsManager";
 import {
   DELEGATION_EVENTS,
   REDELEGATION_EVENTS,
@@ -105,9 +106,9 @@ import {
   claimHeld,
   claimHeldMessage,
   isClaimHeldError,
-  receiverSettlesMessage,
+  missesFeesMessage,
+  missesRewardsMessage,
   settlesEarly,
-  settlesEarlyMessage,
 } from "@/lib/staking/claim-hold";
 import { useProtocolContract } from "@/lib/staking/contracts";
 import {
@@ -617,6 +618,25 @@ function PendingNotice({
   );
 }
 
+/**
+ * What an action gives up by settling this round's earnings: a warning when
+ * that's the round's rewards, a line when it's only the fees still to come.
+ */
+function SettleNote({
+  warning,
+  fees,
+}: {
+  warning: string | null;
+  fees: string | null;
+}) {
+  return (
+    <>
+      {warning && <Notice tone="warning">{warning}</Notice>}
+      {fees && <p className="text-ui-caption text-muted-foreground">{fees}</p>}
+    </>
+  );
+}
+
 function OrchestratorName({ address }: { address: string }) {
   const { name } = useIdentity(address);
   return (
@@ -774,7 +794,7 @@ function StakingFlow({
     chainId: L2_CHAIN.id,
     query: { ...LIVE_READ, enabled: Boolean(token && address && bm) },
   });
-  const { data: delegatorInfo } = useReadContract({
+  const { data: delegatorInfo, isLoading: delegatorLoading } = useReadContract({
     address: bm,
     abi: bondingManager,
     functionName: "getDelegator",
@@ -833,41 +853,64 @@ function StakingFlow({
     currentDelegate && !/^0x0+$/.test(currentDelegate)
       ? (currentDelegate.toLowerCase() as `0x${string}`)
       : undefined;
-  const { data: ownOrchestrator, isError: ownOrchestratorUnread } =
-    useReadContracts({
-      allowFailure: false,
-      contracts: [
-        {
-          address: bm,
-          abi: bondingManager,
-          functionName: "isActiveTranscoder",
-          args: [ownDelegate!],
-          chainId: L2_CHAIN.id,
-        },
-        {
-          address: bm,
-          abi: bondingManager,
-          functionName: "getTranscoder",
-          args: [ownDelegate!],
-          chainId: L2_CHAIN.id,
-        },
-      ],
-      query: {
-        ...LIVE_READ,
-        enabled: Boolean((claiming || settling) && bm && ownDelegate),
+  const {
+    data: ownOrchestrator,
+    isError: ownOrchestratorUnread,
+    isLoading: ownOrchestratorLoading,
+  } = useReadContracts({
+    allowFailure: false,
+    contracts: [
+      {
+        address: bm,
+        abi: bondingManager,
+        functionName: "isActiveTranscoder",
+        args: [ownDelegate!],
+        chainId: L2_CHAIN.id,
       },
-    });
+      {
+        address: bm,
+        abi: bondingManager,
+        functionName: "getTranscoder",
+        args: [ownDelegate!],
+        chainId: L2_CHAIN.id,
+      },
+    ],
+    query: {
+      ...LIVE_READ,
+      enabled: Boolean((claiming || settling) && bm && ownDelegate),
+    },
+  });
   const { name: ownDelegateEns } = useIdentity(
     claiming || settling ? ownDelegate : null
   );
   const ownDelegateName =
     ownDelegateEns ?? (ownDelegate ? shortAddress(ownDelegate) : "");
+  // The round from the chain, like the rest: the subgraph's can be the last
+  // one for a minute after it turns, which would read as settled already.
+  const rounds = useProtocolContract("RoundsManager");
+  const {
+    data: chainRound,
+    isError: roundUnread,
+    isLoading: roundLoading,
+  } = useReadContract({
+    address: rounds,
+    abi: roundsManager,
+    functionName: "currentRound",
+    chainId: L2_CHAIN.id,
+    query: { ...LIVE_READ, enabled: Boolean((claiming || settling) && rounds) },
+  });
+  const currentRound =
+    chainRound != null
+      ? Number(chainRound)
+      : roundUnread
+      ? protocol?.currentRound
+      : undefined;
   const ownRound =
-    delegatorInfo != null && protocol != null
+    delegatorInfo != null && currentRound != null
       ? {
           bonded: (delegatorInfo as readonly unknown[])[0] as bigint,
           lastClaimRound: Number((delegatorInfo as readonly unknown[])[5]),
-          currentRound: protocol.currentRound,
+          currentRound,
         }
       : null;
   const ownReward = ownOrchestrator && {
@@ -893,6 +936,10 @@ function StakingFlow({
           lastRewardRound: 0,
         })
       : null;
+
+  // Not signed for until what it gives up has been read (or can't be).
+  const settlesUnknown =
+    settling && (delegatorLoading || ownOrchestratorLoading || roundLoading);
 
   // Delegating: the orchestrator's recent cut changes, for a sharp rise.
   // A window's span further back, for the cut in force when it opened.
@@ -960,7 +1007,7 @@ function StakingFlow({
       delegate: delegate && !/^0x0+$/.test(delegate) ? delegate : null,
     };
   });
-  const { data: receiverInfo } = useReadContract({
+  const { data: receiverInfo, isLoading: receiverLoading } = useReadContract({
     address: bm,
     abi: bondingManager,
     functionName: "getDelegator",
@@ -1072,9 +1119,9 @@ function StakingFlow({
     (!receiverDelegate || /^0x0+$/.test(receiverDelegate));
   const receiverSettles =
     receiverInfo != null &&
-    protocol != null &&
+    currentRound != null &&
     receiverBonded > 0n &&
-    Number((receiverInfo as readonly unknown[])[5]) < protocol.currentRound;
+    Number((receiverInfo as readonly unknown[])[5]) < currentRound;
   const landsWith =
     receiverInfo == null
       ? undefined
@@ -1112,6 +1159,14 @@ function StakingFlow({
       enabled: Boolean(transferring && bm && receiver),
     },
   });
+
+  // The receiver the transfer was last found possible for. Kept while a new
+  // amount is checked, so the notes below don't come and go with each digit.
+  const [clearedFor, setClearedFor] = useState<string | null>(null);
+  useEffect(() => {
+    if (simulation.isSuccess) setClearedFor(receiver);
+    else if (simulation.isError) setClearedFor(null);
+  }, [simulation.isSuccess, simulation.isError, receiver]);
 
   // Delegation intent: the first time the form has an amount, typed, from
   // Max or pre-filled. Switching orchestrator counts as a redelegation
@@ -1162,11 +1217,14 @@ function StakingFlow({
   const safeApp = connector?.id === "safe";
   const batchApproval = safeApp && needsApproval;
 
-  const settleNotice = settles && (
-    <Notice tone={settles === "rewards" ? "warning" : undefined}>
-      {settlesEarlyMessage(settles, ownDelegateName)}
-    </Notice>
-  );
+  const settleWarning =
+    settles === "rewards" ? missesRewardsMessage(ownDelegateName) : null;
+  const roundLeft =
+    nextRoundIn == null || nextRoundIn <= 60
+      ? undefined
+      : nextRoundIn >= 3600
+      ? `${Math.round(nextRoundIn / 3600)}h`
+      : `${Math.round(nextRoundIn / 60)}m`;
 
   switch (action.kind) {
     case "delegate": {
@@ -1617,9 +1675,25 @@ function StakingFlow({
           ? stakeWith(fromWei(receiverBonded), receiverDelegate)
           : "No stake · not in your portfolio";
       };
+      // One box at most, for what could change your mind; what's just so is
+      // one line under it. A receiver already with the same orchestrator
+      // needs neither: its row says where its stake is.
+      const landing =
+        receiver && landsWith && !unauthorized && !blocked ? landsWith : null;
+      const joins = Boolean(landing && receiverFresh);
+      const elsewhere = Boolean(
+        landing && !receiverFresh && landing !== currentDelegate?.toLowerCase()
+      );
+      const cleared =
+        Boolean(receiver) && clearedFor === receiver && !pendingDelegator;
+      const missesFees = missesFeesMessage({
+        you: settles === "fees",
+        receiver: receiverSettles ? toName : undefined,
+        left: roundLeft,
+      });
       title = "Transfer stake";
       description =
-        "Transfers delegated LPT to another wallet without undelegating, so there's no unlock period and it keeps earning. Only the receiving wallet can transfer it back.";
+        "Moves delegated LPT to another wallet without undelegating, so it keeps earning.";
       cta = "Transfer";
       successTitle = "Stake transferred";
       canRun =
@@ -1629,6 +1703,7 @@ function StakingFlow({
         amountWei > 0n &&
         Number(amount) <= max + 1e-9 &&
         !pendingDelegator &&
+        !receiverLoading &&
         simulation.isSuccess;
       const sender = portfolio.find((a) => a.address === signer);
       body = (
@@ -1636,22 +1711,22 @@ function StakingFlow({
           {pendingDelegator && (
             <PendingNotice nextRoundIn={nextRoundIn} verb="transfer it" />
           )}
-          <div className="flex flex-col gap-1.5">
-            <div className="text-ui-caption text-muted-foreground">From</div>
-            <div className="flex items-center gap-2.5 rounded-lg border border-hairline px-3 py-2.5">
+          <div className="divide-y divide-hairline rounded-lg border border-hairline">
+            <div className="flex items-center gap-2.5 px-3 py-2.5">
+              <span className="w-9 shrink-0 text-ui-caption text-muted-foreground">
+                From
+              </span>
               <RecipientRow
                 recipient={{ address: signer, label: sender?.label }}
                 status={stakeWith(max, action.delegate)}
               />
             </div>
-            <ArrowDown
-              aria-hidden="true"
-              className="my-0.5 ml-[21px] size-3.5 text-subtle-foreground"
-            />
-            <div className="text-ui-caption text-muted-foreground">To</div>
-            {picked ? (
-              <div className="flex flex-col gap-1.5">
-                <div className="flex items-center gap-2.5 rounded-lg border border-hairline px-3 py-2.5">
+            <div className="px-3 py-2.5">
+              <div className="flex items-center gap-2.5">
+                <span className="w-9 shrink-0 text-ui-caption text-muted-foreground">
+                  To
+                </span>
+                {picked ? (
                   <RecipientRow
                     recipient={{ ...picked, label: toLabel }}
                     status={status(picked)}
@@ -1660,24 +1735,28 @@ function StakingFlow({
                       setVouched(false);
                     }}
                   />
-                </div>
-                {/* The whole address, checksummed: a shortened one is easy
-                    to imitate, and this is where the stake goes for good. */}
-                <div className="font-mono text-ui-caption break-all text-muted-foreground">
+                ) : (
+                  <div className="min-w-0 flex-1">
+                    <RecipientPicker
+                      wallets={receivers}
+                      exclude={signer}
+                      status={status}
+                      onSelect={(r) => {
+                        setPicked(r);
+                        setVouched(false);
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
+              {/* The whole address, checksummed: a shortened one is easy to
+                imitate, and this is where the stake goes for good. */}
+              {picked && (
+                <div className="mt-2 font-mono text-ui-caption break-all text-muted-foreground">
                   {getAddress(picked.address)}
                 </div>
-              </div>
-            ) : (
-              <RecipientPicker
-                wallets={receivers}
-                exclude={signer}
-                status={status}
-                onSelect={(r) => {
-                  setPicked(r);
-                  setVouched(false);
-                }}
-              />
-            )}
+              )}
+            </div>
           </div>
           <AmountField
             value={amount}
@@ -1700,32 +1779,28 @@ function StakingFlow({
             </Notice>
           ) : blocked ? (
             <Notice tone="warning">{blocked}</Notice>
-          ) : landsWith && receiver ? (
-            receiverFresh ? (
-              <Notice>
-                It stays with <OrchestratorName address={landsWith} /> and
-                starts earning in {toName} from the next round.
-              </Notice>
-            ) : landsWith === currentDelegate?.toLowerCase() ? (
-              <Notice>
-                It&apos;s added to {toName}&apos;s stake with{" "}
-                <OrchestratorName address={landsWith} />.
-              </Notice>
-            ) : (
-              <Notice tone="warning">
-                {toName} is delegated to{" "}
-                <OrchestratorName address={landsWith} />, so the stake goes
-                there, not to <OrchestratorName address={action.delegate} />.
-              </Notice>
-            )
-          ) : null}
-          {!unauthorized && !blocked && !pendingDelegator && (
-            <>
-              {settleNotice}
-              {receiver && receiverSettles && (
-                <Notice>{receiverSettlesMessage(toName)}</Notice>
+          ) : elsewhere || (cleared && settleWarning) ? (
+            <Notice tone="warning">
+              {elsewhere && (
+                <>
+                  {toName} is delegated to{" "}
+                  <OrchestratorName address={landsWith!} />, so the stake goes
+                  there, not to <OrchestratorName address={action.delegate} />.{" "}
+                </>
               )}
-            </>
+              {cleared && settleWarning}
+            </Notice>
+          ) : null}
+          {!unauthorized && !blocked && (joins || (cleared && missesFees)) && (
+            <p className="text-ui-caption text-muted-foreground">
+              {joins && (
+                <>
+                  It stays with <OrchestratorName address={landsWith!} /> and
+                  starts earning in {toName} from the next round.{" "}
+                </>
+              )}
+              {cleared && missesFees}
+            </p>
           )}
           {picked && (
             <label className="flex cursor-pointer items-start gap-2.5 text-ui-caption text-muted-foreground">
@@ -1736,8 +1811,7 @@ function StakingFlow({
                 className="mt-0.5 size-4 shrink-0 cursor-pointer accent-(--primary)"
               />
               <span>
-                I control {toName}. Stake transferred there can only be
-                transferred back from it, and this can&apos;t be undone.
+                I control {toName}. Only it can transfer this stake back.
               </span>
             </label>
           )}
@@ -2040,7 +2114,7 @@ function StakingFlow({
     ? undefined
     : tx.hash ?? (approveTx.busy ? approveTx.hash : undefined);
   // Wait for the Safe check, so a proposal is never tracked as a transaction.
-  canRun = canRun && isSafe !== undefined;
+  canRun = canRun && isSafe !== undefined && !settlesUnknown;
 
   // Set or removed somewhere else, so the list it was opened from is stale.
   useEffect(() => {
@@ -2167,7 +2241,15 @@ function StakingFlow({
             )}
             {body}
             {/* Transfer stake places its own, above its checkbox. */}
-            {!transferring && !pendingDelegator && settleNotice}
+            {!transferring && !pendingDelegator && (
+              <SettleNote
+                warning={settleWarning}
+                fees={missesFeesMessage({
+                  you: settles === "fees",
+                  left: roundLeft,
+                })}
+              />
+            )}
             {error && (
               <p className="text-ui-caption text-destructive">{error}</p>
             )}

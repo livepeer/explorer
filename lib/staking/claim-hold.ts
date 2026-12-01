@@ -62,16 +62,32 @@ export function settlesEarly(
   return claimHeld(wallet) ? "rewards" : "fees";
 }
 
-export function settlesEarlyMessage(
-  gives: "rewards" | "fees",
-  orchestrator: string
-) {
-  return gives === "rewards"
-    ? `${orchestrator} hasn't called reward this round. Doing this now settles your earnings for the round, so you'll miss this round's rewards and the fees from tickets redeemed later this round. Waiting until after reward avoids missing the rewards.`
-    : "This settles your earnings for the round. Fees from tickets redeemed later this round aren't credited to you.";
+/** The warning before reward: what it costs, and when it won't. */
+export function missesRewardsMessage(orchestrator: string) {
+  return `${orchestrator} hasn't called reward yet this round. If you do this now, you'll miss this round's rewards. Wait until it has to keep them.`;
 }
 
-/** A transfer settles the receiving wallet's earnings as well. */
-export function receiverSettlesMessage(receiver: string) {
-  return `This transfer also settles ${receiver}'s earnings for the round, so fees from tickets redeemed later this round aren't credited to it.`;
+/**
+ * Who misses the fees the rest of the round brings, with the time left in it
+ * (how little there may be to miss). A transfer settles the receiving wallet
+ * too. Null when nobody does.
+ */
+export function missesFeesMessage({
+  you,
+  receiver,
+  left,
+}: {
+  /** This wallet, when that's what it misses. */
+  you: boolean;
+  /** The receiving wallet, when it misses them. */
+  receiver?: string;
+  /** Time left in the round, when known. */
+  left?: string;
+}) {
+  const rest = `share of fees earned in the rest of this round${
+    left ? ` (about ${left} left)` : ""
+  }.`;
+  if (you && receiver) return `You and ${receiver} will each miss your ${rest}`;
+  if (you) return `You'll miss your ${rest}`;
+  return receiver ? `${receiver} will miss its ${rest}` : null;
 }
