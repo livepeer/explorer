@@ -20,8 +20,11 @@ import {
   formatPercent,
   formatRound,
 } from "@utils/numberFormatters";
-import { EMPTY_ADDRESS, formatAddress } from "@utils/web3";
-import { PERCENTAGE_PRECISION_MILLION } from "@utils/web3";
+import {
+  EMPTY_ADDRESS,
+  formatAddress,
+  PERCENTAGE_PRECISION_MILLION,
+} from "@utils/web3";
 import {
   TransactionsQuery,
   TreasuryVoteEvent,
