@@ -34,7 +34,7 @@ import { useL1Lpt } from "@/lib/bridge/withdrawals";
 import { cn } from "@/lib/cn";
 import { L2_CHAIN } from "@/lib/config";
 import { formatToken, fromWei } from "@/lib/format";
-import { useThirdPartyBonders } from "@/lib/hooks/queries";
+import { useThirdPartyBondersMenu } from "@/lib/hooks/queries";
 import { useProtocolContract } from "@/lib/staking/contracts";
 
 import type { Position } from "./positions";
@@ -79,7 +79,7 @@ function DelegationActions({
   // it out.
   const staked = p.stake > 0;
   // Offered only once some wallet has been authorized.
-  const { data: bonders } = useThirdPartyBonders(account);
+  const { hasBonders, onOpenChange } = useThirdPartyBondersMenu(account);
   const [showAuthorized, setShowAuthorized] = useState(false);
   return (
     <div className="flex items-center gap-2">
@@ -109,7 +109,7 @@ function DelegationActions({
           <Minus /> Undelegate
         </Button>
       )}
-      <Menu>
+      <Menu onOpenChange={onOpenChange}>
         <MenuTrigger
           render={
             <Button size="icon-sm" variant="ghost" aria-label="More actions" />
@@ -132,7 +132,7 @@ function DelegationActions({
               <Send /> Transfer stake
             </MenuItem>
           )}
-          {Boolean(bonders?.length) && (
+          {hasBonders && (
             <>
               <MenuSeparator />
               <MenuItem onClick={() => setShowAuthorized(true)}>

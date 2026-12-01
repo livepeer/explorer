@@ -85,35 +85,41 @@ export function withAuthorization(
 }
 
 /**
+ * How far behind the chain a list is still taken at its word: about a minute
+ * on Arbitrum. An indexer further back can miss an authorization made
+ * somewhere else, which this browser has no block for.
+ */
+const RECENT_BLOCKS = 240;
+
+/**
  * The wallets `address` currently lets transfer stake into it, newest first.
  * A revoked one is removed from the subgraph, so it never shows here.
  *
+ * Asked of an indexer near `head`, the chain's latest block, when it's known
+ * and there is one; otherwise of any that has reached the wallet's last known
+ * change. None there yet is an error, not an empty list: the caller keeps
+ * what it has and asks again.
+ *
  * A subgraph from before these were indexed doesn't have them: that reads
  * as none, so the list simply isn't offered until it does. Any other error,
- * a schema change included, is an error and not an empty list. So is an
- * indexer that hasn't reached the wallet's last known change: the caller
- * keeps what it has and asks again.
+ * a schema change included, is an error and not an empty list.
  */
 export async function fetchThirdPartyBonders(
-  address: string
+  address: string,
+  head?: bigint
 ): Promise<ThirdPartyBonder[]> {
   const delegator = address.toLowerCase();
-  const minBlock = readChanged()[delegator];
+  const changed = readChanged()[delegator];
+  const recent = head == null ? undefined : Number(head) - RECENT_BLOCKS;
   try {
-    const rows = await paginate<{
-      id: string;
-      bonder: string;
-      authorizedTimestamp: number;
-    }>(bondersQuery(minBlock != null), "thirdPartyBonderAuthorizations", {
-      delegator,
-      ...(minBlock != null && { minBlock }),
-    });
-    return rows
-      .sort((a, b) => b.authorizedTimestamp - a.authorizedTimestamp)
-      .map((r) => ({
-        bonder: r.bonder.toLowerCase(),
-        authorizedAt: r.authorizedTimestamp,
-      }));
+    if (recent != null && recent > (changed ?? 0)) {
+      try {
+        return await readBonders(delegator, recent);
+      } catch (e) {
+        if (!isNotIndexedYet(e)) throw e;
+      }
+    }
+    return await readBonders(delegator, changed);
   } catch (e) {
     if (
       e instanceof SubgraphError &&
@@ -123,4 +129,29 @@ export async function fetchThirdPartyBonders(
     }
     throw e;
   }
+}
+
+/** No indexer has the block yet, as the gateway or a single node says it. */
+const isNotIndexedYet = (e: unknown) =>
+  e instanceof SubgraphError &&
+  /missing block|too far behind|not yet available/i.test(e.message);
+
+async function readBonders(
+  delegator: string,
+  minBlock: number | undefined
+): Promise<ThirdPartyBonder[]> {
+  const rows = await paginate<{
+    id: string;
+    bonder: string;
+    authorizedTimestamp: number;
+  }>(bondersQuery(minBlock != null), "thirdPartyBonderAuthorizations", {
+    delegator,
+    ...(minBlock != null && { minBlock }),
+  });
+  return rows
+    .sort((a, b) => b.authorizedTimestamp - a.authorizedTimestamp)
+    .map((r) => ({
+      bonder: r.bonder.toLowerCase(),
+      authorizedAt: r.authorizedTimestamp,
+    }));
 }

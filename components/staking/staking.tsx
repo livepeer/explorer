@@ -2014,14 +2014,16 @@ function StakingFlow({
   // The list of authorized wallets comes from the subgraph, which trails the
   // chain and can answer from an indexer that is further behind. So a change
   // known here is shown at once, and the list is then read as of its block.
-  const authorizationChanged = (block: bigint | undefined) => {
+  const authorizationChanged = async (block: bigint | undefined) => {
     if (action.kind !== "authorizeBonder") return;
-    queryClient.setQueryData<ThirdPartyBonder[]>(
-      ["third-party-bonders", signer],
-      (list) => withAuthorization(list, action.bonder, action.authorized)
-    );
+    const queryKey = ["third-party-bonders", signer];
     if (block != null) noteAuthorizationChange(signer, block);
-    refreshWhenIndexed(queryClient, block, [["third-party-bonders", signer]]);
+    // A read from before the change, still on its way, would undo it.
+    await queryClient.cancelQueries({ queryKey });
+    queryClient.setQueryData<ThirdPartyBonder[]>(queryKey, (list) =>
+      withAuthorization(list, action.bonder, action.authorized)
+    );
+    refreshWhenIndexed(queryClient, block, [queryKey]);
   };
   // Set or removed somewhere else, so the list it was opened from is stale.
   // The chain already has it, so any block from now on does too.

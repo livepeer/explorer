@@ -7,7 +7,10 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
+import { type Config, useConfig } from "wagmi";
+import { getBlockNumber } from "wagmi/actions";
 
+import { L2_CHAIN } from "@/lib/config";
 import { calculateParticipation } from "@/lib/governance/participation";
 import { pricesAt } from "@/lib/prices/client";
 import { fetchThirdPartyBonders } from "@/lib/subgraph/authorizations";
@@ -68,17 +71,40 @@ export function usePortfolio(addresses: string[]) {
   });
 }
 
+/** The latest block, or nothing if the node doesn't say soon. */
+const headBlock = (config: Config) =>
+  Promise.race([
+    getBlockNumber(config, { chainId: L2_CHAIN.id }).catch(() => undefined),
+    new Promise<undefined>((r) => setTimeout(r, 4_000, undefined)),
+  ]);
+
 /** The wallets `address` lets transfer stake into it. */
 export function useThirdPartyBonders(address: string | null | undefined) {
   const account = address?.toLowerCase();
+  const config = useConfig();
   return useQuery({
     queryKey: ["third-party-bonders", account],
-    queryFn: () => fetchThirdPartyBonders(account!),
+    queryFn: async () =>
+      fetchThirdPartyBonders(account!, await headBlock(config)),
     enabled: Boolean(account),
     // Short: it decides whether a menu offers the list at all, and it
     // changes from other wallets and other tabs.
     staleTime: MINUTE / 2,
   });
+}
+
+/**
+ * The same, for a menu that only offers the list once there's something in
+ * it: opening the menu asks again when there isn't, since the menu is all
+ * there is to notice an authorization made somewhere else.
+ */
+export function useThirdPartyBondersMenu(address: string | null | undefined) {
+  const { data, refetch } = useThirdPartyBonders(address);
+  const hasBonders = Boolean(data?.length);
+  const onOpenChange = (open: boolean) => {
+    if (open && address && !hasBonders) refetch({ cancelRefetch: false });
+  };
+  return { hasBonders, onOpenChange };
 }
 
 export function useOrchestrators() {

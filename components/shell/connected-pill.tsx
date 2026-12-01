@@ -34,7 +34,7 @@ import { cn } from "@/lib/cn";
 import { L2_CHAIN } from "@/lib/config";
 import { formatToken, fromWei, shortAddress } from "@/lib/format";
 import { useConnectWallet } from "@/lib/hooks/connect";
-import { useThirdPartyBonders } from "@/lib/hooks/queries";
+import { useThirdPartyBondersMenu } from "@/lib/hooks/queries";
 import { useAddresses } from "@/lib/hooks/watchlist";
 import { useProtocolContract } from "@/lib/staking/contracts";
 
@@ -173,7 +173,7 @@ function Connected({
   const { list } = useAddresses();
   const label = list.find((w) => w.address === address.toLowerCase())?.label;
   // Offered only once some wallet has been authorized.
-  const { data: bonders } = useThirdPartyBonders(address);
+  const { hasBonders, onOpenChange } = useThirdPartyBondersMenu(address);
   const [showAuthorized, setShowAuthorized] = useState(false);
 
   const copy = async () => {
@@ -187,7 +187,7 @@ function Connected({
 
   return (
     <>
-      <Menu>
+      <Menu onOpenChange={onOpenChange}>
         <MenuTrigger
           render={<button type="button" className={PILL} />}
           aria-label={`Connected as ${label ?? name ?? address}`}
@@ -231,7 +231,7 @@ function Connected({
           <MenuItem onClick={() => router.push(`/accounts/${address}`)}>
             <UserRound /> View account
           </MenuItem>
-          {Boolean(bonders?.length) && (
+          {hasBonders && (
             <MenuItem onClick={() => setShowAuthorized(true)}>
               <ShieldCheck /> Manage authorized wallets
             </MenuItem>

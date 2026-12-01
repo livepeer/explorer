@@ -97,3 +97,66 @@ describe("withAuthorization", () => {
     expect(withAuthorization([a], "0xA", false)).toEqual([]);
   });
 });
+
+describe("near the chain's latest block", () => {
+  const FRESH = "0xAbC0000000000000000000000000000000000003";
+  const CHANGED = "0xAbC0000000000000000000000000000000000004";
+  const row = { id: "a", bonder: "0xA", authorizedTimestamp: 1 };
+  const list = {
+    ok: true,
+    json: async () => ({ data: { thirdPartyBonderAuthorizations: [row] } }),
+  };
+  const error = (message: string) => ({
+    ok: true,
+    json: async () => ({ errors: [{ message }] }),
+  });
+  const minBlocks = (fetch: jest.Mock) =>
+    fetch.mock.calls.map(([, o]) => JSON.parse(o.body).variables.minBlock);
+
+  it("asks an indexer that's near it, with no known change", async () => {
+    const fetch = jest.fn().mockResolvedValue(list);
+    global.fetch = fetch;
+    expect(await fetchThirdPartyBonders(FRESH, 10_000n)).toHaveLength(1);
+    expect(minBlocks(fetch)).toEqual([9_760]);
+  });
+
+  it.each([
+    "bad indexers: {0x1: Unavailable(missing block: 9760, latest: 5), 0x2: Unavailable(too far behind)}",
+    "Failed to decode `block.number_gte` value: `subgraph Qm has only indexed up to block number 5 and data for block number 9760 is therefore not yet available`",
+  ])("falls back when none is: %s", async (message) => {
+    const fetch = jest
+      .fn()
+      .mockResolvedValueOnce(error(message))
+      .mockResolvedValue(list);
+    global.fetch = fetch;
+    expect(await fetchThirdPartyBonders(FRESH, 10_000n)).toHaveLength(1);
+    expect(minBlocks(fetch)).toEqual([9_760, undefined]);
+  });
+
+  it("falls back no further than the last known change", async () => {
+    noteAuthorizationChange(CHANGED, 9_000);
+    const fetch = jest
+      .fn()
+      .mockResolvedValue(error("missing block: 9000, latest: 5"));
+    global.fetch = fetch;
+    await expect(fetchThirdPartyBonders(CHANGED, 10_000n)).rejects.toThrow();
+    expect(minBlocks(fetch)).toEqual([9_760, 9_000]);
+  });
+
+  it("asks from a change newer than that", async () => {
+    noteAuthorizationChange(CHANGED, 9_990);
+    const fetch = jest.fn().mockResolvedValue(list);
+    global.fetch = fetch;
+    await fetchThirdPartyBonders(CHANGED, 10_000n);
+    expect(minBlocks(fetch)).toEqual([9_990]);
+  });
+
+  it("doesn't ask twice on another error", async () => {
+    const fetch = jest.fn().mockResolvedValue(error("boom"));
+    global.fetch = fetch;
+    await expect(fetchThirdPartyBonders(FRESH, 10_000n)).rejects.toThrow(
+      "boom"
+    );
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+});
