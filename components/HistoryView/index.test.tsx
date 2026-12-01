@@ -234,6 +234,36 @@ it("continues pagination when the loaded page has no matching events", async () 
   expect(screen.getAllByText("Initialized round")).toHaveLength(25);
 });
 
+it("shows an orchestrator cut update as reward cut and fee cut percentages", async () => {
+  data.transactions = [
+    {
+      __typename: "Transaction",
+      events: [
+        {
+          __typename: "TranscoderUpdateEvent",
+          // On-chain values use a 1,000,000 scale; feeShare is the delegators' share.
+          rewardCut: "300000",
+          feeShare: "700000",
+          round: { __typename: "Round", id: "4421" },
+          transaction: {
+            __typename: "Transaction",
+            id: "update-tx",
+            timestamp: 900,
+          },
+        },
+      ],
+    },
+  ];
+  await act(async () => {
+    render(<HistoryView />);
+  });
+  const card = screen.getByText("Updated orchestrator cut").closest("a");
+  expect(card?.textContent).toContain("30% R");
+  expect(card?.textContent).toContain("30% F");
+  expect(card?.textContent).not.toContain("3000%");
+  expect(card?.textContent).not.toContain("-6900%");
+});
+
 it("keeps loading when rewards have more pages than account transactions", async () => {
   data.transactions = [roundTransaction(0)];
   data.rewardEvents = Array.from({ length: 25 }, (_, i) => ({

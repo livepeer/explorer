@@ -20,8 +20,11 @@ import {
   formatPercent,
   formatRound,
 } from "@utils/numberFormatters";
-import { EMPTY_ADDRESS, formatAddress } from "@utils/web3";
-import { PERCENTAGE_PRECISION_TEN_THOUSAND } from "@utils/web3";
+import {
+  EMPTY_ADDRESS,
+  formatAddress,
+  PERCENTAGE_PRECISION_MILLION,
+} from "@utils/web3";
 import {
   TransactionsQuery,
   TreasuryVoteEvent,
@@ -874,7 +877,7 @@ function renderSwitch(event, i: number) {
               <Box>
                 <Box as="span" css={{ fontWeight: 600 }}>
                   {formatPercent(
-                    event.rewardCut / PERCENTAGE_PRECISION_TEN_THOUSAND
+                    event.rewardCut / PERCENTAGE_PRECISION_MILLION
                   )}{" "}
                   R
                 </Box>{" "}
@@ -882,7 +885,7 @@ function renderSwitch(event, i: number) {
               <Box>
                 <Box as="span" css={{ fontWeight: 600 }}>
                   {formatPercent(
-                    1 - event.feeShare / PERCENTAGE_PRECISION_TEN_THOUSAND
+                    1 - event.feeShare / PERCENTAGE_PRECISION_MILLION
                   )}{" "}
                   F
                 </Box>{" "}
