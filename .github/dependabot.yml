@@ -19,6 +19,30 @@ updates:
           - patch
     open-pull-requests-limit: 5
 
+  # next is the v2 production deploy, a separate codebase from main.
+  # Security updates and alerts only cover the default branch, so run
+  # daily to pick up fixes quickly.
+  - package-ecosystem: npm
+    directory: /
+    target-branch: next
+    schedule:
+      interval: daily
+    cooldown:
+      default-days: 7
+      semver-patch-days: 3
+      # Vercel blocks deploys on vulnerable versions of these, so skip the wait.
+      exclude:
+        - next
+        - react
+        - react-dom
+    groups:
+      minor-and-patch:
+        applies-to: version-updates
+        update-types:
+          - minor
+          - patch
+    open-pull-requests-limit: 5
+
   - package-ecosystem: github-actions
     directory: /
     schedule:
