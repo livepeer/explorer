@@ -148,10 +148,7 @@ const handler = async (
           (acc, metricsRegionKey) => {
             const metricsParentField =
               metrics[transcoderId]?.[metricsRegionKey] ?? {};
-            const val = metricsParentField?.[metricKey];
-            if (val !== null && val !== "")
-              acc[metricsRegionKey] =
-                (metricsParentField?.[metricKey] ?? 0) * 100;
+            acc[metricsRegionKey] = (metricsParentField[metricKey] ?? 0) * 100;
             return acc;
           },
           {} as RegionalValues

@@ -7,11 +7,36 @@ const MetricSchema = z.object({
 });
 
 /**
+ * One orchestrator's metrics by region. Invalid regions are dropped rather
+ * than failing the whole response, so one malformed region does not hide
+ * every orchestrator's metrics.
+ */
+const RegionalMetricsSchema = z
+  .record(z.string(), z.unknown())
+  .transform((regions) =>
+    Object.fromEntries(
+      Object.entries(regions).flatMap(([region, metric]) => {
+        const result = MetricSchema.safeParse(metric);
+        if (!result.success) {
+          console.warn(
+            "[api/score] Dropping invalid metrics region:",
+            region,
+            metric,
+            result.error.issues.map((e) => e.message).join(", ")
+          );
+          return [];
+        }
+        return [[region, result.data] as const];
+      })
+    )
+  );
+
+/**
  * Metrics server response: orchestrator address -> region -> metric.
  */
 export const MetricsResponseSchema = z.record(
   z.string(),
-  z.record(z.string(), MetricSchema).optional()
+  RegionalMetricsSchema.optional()
 );
 
 export const ScoreResponseSchema = z.object({
@@ -22,19 +47,13 @@ export const ScoreResponseSchema = z.object({
   orchestrator: z.string(),
 });
 
+/**
+ * Only the fields the score routes read are validated, so an unexpected value
+ * in any other field does not drop the row.
+ */
 const PriceRowSchema = z.object({
   Address: z.string(),
-  ServiceURI: z.string().optional(),
-  LastRewardRound: z.number().optional(),
-  RewardCut: z.number().optional(),
-  FeeShare: z.number().optional(),
-  DelegatedStake: z.coerce.string().optional(),
-  ActivationRound: z.number().optional(),
-  DeactivationRound: z.coerce.string().optional(),
-  Active: z.boolean().optional(),
-  Status: z.string().optional(),
   PricePerPixel: z.number(),
-  UpdatedAt: z.number().optional(),
 });
 
 /**

@@ -37,21 +37,6 @@ export type MetricsResponse = {
     | undefined;
 };
 
-export type PriceResponse = {
-  Address: string;
-  ServiceURI: string;
-  LastRewardRound: number;
-  RewardCut: number;
-  FeeShare: number;
-  DelegatedStake: string;
-  ActivationRound: number;
-  DeactivationRound: string;
-  Active: boolean;
-  Status: string;
-  PricePerPixel: number;
-  UpdatedAt: number;
-}[];
-
 /**
  * Fetch and parse JSON from a given URL.
  * @returns The parsed JSON, or null if the fetch fails. Never rejects, so one
@@ -149,7 +134,7 @@ const handler = async (
             (acc, metricsRegionKey) => {
               const value =
                 metrics[transcoderId]?.[metricsRegionKey]?.[metricKey];
-              if (value !== null && value !== undefined) {
+              if (value !== undefined) {
                 acc[metricsRegionKey] = value * 100;
               }
               return acc;

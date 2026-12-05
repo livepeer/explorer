@@ -19,18 +19,45 @@ export const WebUrlSchema = z.string().refine(
 );
 
 /**
+ * ENS records often hold "@alice" or a profile URL instead of the bare handle.
+ * Reduce those to the handle so the profile link still works. Anything else,
+ * including URLs on other hosts, is returned as is for the handle check to
+ * reject.
+ */
+const toProfileHandle = (value: string, hosts: readonly string[]) => {
+  const handle = value.trim().replace(/^@/, "");
+  const profileUrl = handle.match(
+    /^(?:https?:\/\/)?(?:www\.)?([^/?#]+)\/@?([^/?#]+)\/?(?:[?#].*)?$/i
+  );
+  return profileUrl && hosts.includes(profileUrl[1].toLowerCase())
+    ? profileUrl[2]
+    : handle;
+};
+
+/**
  * Standard Twitter/X handle check: alphanumeric + underscore, max 15 chars (excludes @)
  */
 export const TwitterHandleSchema = z
   .string()
-  .regex(/^[A-Za-z0-9_]{1,15}$/, "Invalid Twitter handle");
+  .transform((value) =>
+    toProfileHandle(value, ["twitter.com", "mobile.twitter.com", "x.com"])
+  )
+  .pipe(z.string().regex(/^[A-Za-z0-9_]{1,15}$/, "Invalid Twitter handle"));
 
 /**
  * Standard GitHub handle check: alphanumeric + hyphens, max 39 chars
  */
 export const GithubHandleSchema = z
   .string()
-  .regex(/^[a-z\d](?:[a-z\d]|-(?=[a-z\d])){0,38}$/i, "Invalid GitHub handle");
+  .transform((value) => toProfileHandle(value, ["github.com"]))
+  .pipe(
+    z
+      .string()
+      .regex(
+        /^[a-z\d](?:[a-z\d]|-(?=[a-z\d])){0,38}$/i,
+        "Invalid GitHub handle"
+      )
+  );
 
 /**
  * ENS text records are strings, or null when unset.

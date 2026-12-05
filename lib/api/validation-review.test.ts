@@ -1,7 +1,11 @@
 /** @jest-environment node */
 
 import { getEnsForAddress } from "@lib/api/ens";
-import { RegionsSchema } from "@lib/api/schemas";
+import {
+  GithubHandleSchema,
+  RegionsSchema,
+  TwitterHandleSchema,
+} from "@lib/api/schemas";
 import { l1PublicClient } from "@lib/chains";
 import { fetchWithRetry } from "@lib/fetchWithRetry";
 import { NextApiRequest, NextApiResponse } from "next";
@@ -279,5 +283,121 @@ describe("metrics server regions", () => {
     });
     expect(result.success && result.data.regions).toEqual([valid]);
     expect(console.warn).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("malformed metrics regions", () => {
+  beforeEach(() => {
+    jest.spyOn(console, "warn").mockImplementation(() => {});
+  });
+
+  it("drops a malformed region without failing the whole batch", async () => {
+    metrics = {
+      [address]: {
+        FRA: { success_rate: 0.8, round_trip_score: 0.6, score: 0.7 },
+        NYC: { success_rate: null, round_trip_score: 0.5, score: 0.5 },
+      },
+      [otherAddress]: {
+        FRA: null,
+        NYC: { success_rate: 0.5, round_trip_score: 0.25, score: 0.75 },
+      },
+    };
+    const res = response();
+    await allScoresHandler(request({}), res);
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.json).toHaveBeenCalledWith({
+      [address]: {
+        pricePerPixel: 12,
+        successRates: { FRA: 80, NYC: 0, GLOBAL: 80 },
+        roundTripScores: { FRA: 60, NYC: 0, GLOBAL: 60 },
+        scores: { FRA: 70, NYC: 0, GLOBAL: 70 },
+      },
+      [otherAddress]: {
+        pricePerPixel: 0,
+        successRates: { FRA: 0, NYC: 50, GLOBAL: 50 },
+        roundTripScores: { FRA: 0, NYC: 25, GLOBAL: 25 },
+        scores: { FRA: 0, NYC: 75, GLOBAL: 75 },
+      },
+    });
+  });
+
+  it("keeps an orchestrator's valid regions when one is malformed", async () => {
+    metrics = {
+      [address]: {
+        FRA: { success_rate: 0.8, round_trip_score: 0.6, score: 0.7 },
+        NYC: null,
+      },
+    };
+    const res = response();
+    await scoreHandler(request({ address }), res);
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        successRates: { FRA: 80, GLOBAL: 80 },
+        roundTripScores: { FRA: 60, GLOBAL: 60 },
+        scores: { FRA: 70, GLOBAL: 70 },
+      })
+    );
+  });
+});
+
+describe("pricing rows", () => {
+  it("keeps the price when a field the routes do not read is null", async () => {
+    jest.spyOn(console, "warn").mockImplementation(() => {});
+    const defaultFetch = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url, ...rest) =>
+      String(url).includes("pricing.example")
+        ? new Response(
+            JSON.stringify([
+              {
+                Address: address,
+                PricePerPixel: 12,
+                ServiceURI: null,
+                Active: null,
+              },
+            ])
+          )
+        : defaultFetch(url, ...rest)
+    );
+    const res = response();
+    await scoreHandler(request({ address }), res);
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({ pricePerPixel: 12 })
+    );
+  });
+});
+
+describe("ENS social handles", () => {
+  it.each([
+    ["alice_1", "alice_1"],
+    ["@alice_1", "alice_1"],
+    [" alice_1 ", "alice_1"],
+    ["https://x.com/alice_1", "alice_1"],
+    ["https://twitter.com/alice_1/", "alice_1"],
+    ["https://mobile.twitter.com/alice_1", "alice_1"],
+    ["http://www.x.com/@alice_1?s=21", "alice_1"],
+    ["x.com/alice_1", "alice_1"],
+    ["https://x.com/alice_1/status/1", null],
+    ["https://example.com/alice_1", null],
+    ["https://github.com/alice_1", null],
+    ["javascript:alert(1)", null],
+    ["not a handle", null],
+  ])("reduces the Twitter record %p to %p", (raw, handle) => {
+    const result = TwitterHandleSchema.safeParse(raw);
+    expect(result.success ? result.data : null).toBe(handle);
+  });
+
+  it.each([
+    ["stronk-dev", "stronk-dev"],
+    ["@stronk-dev", "stronk-dev"],
+    ["https://github.com/stronk-dev", "stronk-dev"],
+    ["github.com/stronk-dev/", "stronk-dev"],
+    ["https://www.github.com/stronk-dev#readme", "stronk-dev"],
+    ["https://github.com/livepeer/go-livepeer", null],
+    ["https://x.com/stronk-dev", null],
+    ["-invalid", null],
+  ])("reduces the GitHub record %p to %p", (raw, handle) => {
+    const result = GithubHandleSchema.safeParse(raw);
+    expect(result.success ? result.data : null).toBe(handle);
   });
 });
