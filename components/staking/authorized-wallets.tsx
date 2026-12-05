@@ -1,5 +1,7 @@
 "use client";
 
+import { useAccount } from "wagmi";
+
 import { Identity } from "@/components/identity";
 import { useStaking } from "@/components/staking/staking";
 import { Button } from "@/components/ui/button";
@@ -40,6 +42,10 @@ export function AuthorizedWalletsDialog({
   const { open: start } = useStaking();
   const { list } = useAddresses();
   const who = name ?? shortAddress(account);
+  // Removing is signed by `account`, which a wallet kept in the portfolio
+  // from an earlier connection can't do until it's connected again.
+  const { address } = useAccount();
+  const canSign = address?.toLowerCase() === account.toLowerCase();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
@@ -47,7 +53,8 @@ export function AuthorizedWalletsDialog({
           <DialogTitle>Manage authorized wallets</DialogTitle>
           <DialogDescription>
             These wallets can transfer stake into {who}. They can&apos;t move
-            stake out of it or act for it.
+            stake out, but each transfer settles {who}&apos;s earnings for the
+            round, which can cost it that round&apos;s later fees.
           </DialogDescription>
         </DialogHeader>
         <DialogBody>
@@ -102,7 +109,7 @@ export function AuthorizedWalletsDialog({
                       });
                     }}
                   >
-                    Remove
+                    {canSign ? "Remove" : "Connect to remove"}
                   </Button>
                 </li>
               ))}
