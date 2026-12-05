@@ -76,19 +76,23 @@ export function noteAuthorizationChange(
 
 /**
  * `list` with `bonder` added or removed, for showing a confirmed change
- * before the subgraph has it.
+ * before the subgraph has it. A list that hasn't been read stays unread:
+ * one built from this change alone would pass for the whole list, without
+ * the wallets authorized before.
  */
 export function withAuthorization(
   list: ThirdPartyBonder[] | undefined,
   bonder: string,
   authorized: boolean,
   now = Math.floor(Date.now() / 1000)
-): ThirdPartyBonder[] {
+): ThirdPartyBonder[] | undefined {
+  if (!list) return undefined;
   const address = bonder.toLowerCase();
-  const rest = (list ?? []).filter((b) => b.bonder !== address);
+  const rest = list.filter((b) => b.bonder !== address);
   if (!authorized) return rest;
-  const existing = list?.find((b) => b.bonder === address);
-  return existing ? list! : [{ bonder: address, authorizedAt: now }, ...rest];
+  return rest.length < list.length
+    ? list
+    : [{ bonder: address, authorizedAt: now }, ...rest];
 }
 
 /**
