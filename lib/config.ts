@@ -10,7 +10,7 @@ import { arbitrum, mainnet } from "viem/chains";
  * instead (say, while a newly published one is still syncing), set
  * NEXT_PUBLIC_SUBGRAPH_DEPLOYMENT to its deployment id (Qm…).
  */
-const SUBGRAPH_ID = "8BAy1zU5zAd5VXQEU6yh16PpCgrJ2E5SMrnP6M91uGK6";
+const SUBGRAPH_ID = "FE63YgkzcpVocxdCEyEYbvjYqEf2kb1A6daMYRxmejYC";
 const SUBGRAPH_DEPLOYMENT = process.env.NEXT_PUBLIC_SUBGRAPH_DEPLOYMENT;
 const SUBGRAPH_KEY = process.env.NEXT_PUBLIC_SUBGRAPH_API_KEY;
 
@@ -20,7 +20,7 @@ const SUBGRAPH_KEY = process.env.NEXT_PUBLIC_SUBGRAPH_API_KEY;
  * next.config.js), so this never ships as if it were production data.
  */
 export const STAGING_SUBGRAPH_URL =
-  "https://api.studio.thegraph.com/query/20534/livepeer-staging/v0.0.15";
+  "https://api.studio.thegraph.com/query/31909/livepeer-staging/v0.0.17";
 
 export const SUBGRAPH_URL =
   process.env.NEXT_PUBLIC_SUBGRAPH_ENDPOINT ||
