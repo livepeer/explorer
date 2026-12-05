@@ -158,7 +158,7 @@ export function AuthorizedWalletsDialog({
                 disabled={!bonders}
                 onClick={() => setAdding(true)}
               >
-                Authorize a wallet
+                {canSign ? "Authorize a wallet" : "Connect to authorize"}
               </Button>
             </DialogFooter>
           </>
