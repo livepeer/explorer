@@ -153,6 +153,9 @@ export function AuthorizedWalletsDialog({
             <DialogFooter>
               <Button
                 variant={empty ? "primary" : undefined}
+                // Not before the list is in: the address is checked
+                // against it.
+                disabled={!bonders}
                 onClick={() => setAdding(true)}
               >
                 Authorize a wallet

@@ -173,7 +173,7 @@ function Connected({
   const { list } = useAddresses();
   const label = list.find((w) => w.address === address.toLowerCase())?.label;
   // Always offered here, so a wallet that will receive stake has somewhere
-  // to start; asked for on opening, so the list is there when it's chosen.
+  // to start. Opening the menu asks for the list again while it's empty.
   const { onOpenChange } = useThirdPartyBondersMenu(address);
   const [showAuthorized, setShowAuthorized] = useState(false);
 

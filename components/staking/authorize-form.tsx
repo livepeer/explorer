@@ -40,7 +40,17 @@ export function AuthorizeForm({
   const { address, ens, resolved, resolving, invalid, disagree } =
     useAddressInput(value);
   const { accounts } = usePortfolioAccounts();
-  const imitated = address ? imitatedWallet(address, accounts) : undefined;
+  // The portfolio's wallets, and those already authorized: in this wallet's
+  // history, so the likeliest to be imitated.
+  const imitated = address
+    ? imitatedWallet(address, [
+        ...accounts,
+        ...listed.map((b) => ({
+          address: b,
+          label: accounts.find((a) => a.address === b)?.label,
+        })),
+      ])
+    : undefined;
 
   const problem = disagree
     ? "Ethereum nodes gave different addresses for that name, so it can't be trusted. Paste the address instead."

@@ -14,7 +14,7 @@ import { L1_CHAIN, RPC_URLS } from "@/lib/config";
 export async function resolveEnsQuorum(
   name: string,
   urls: string[] = RPC_URLS[L1_CHAIN.id]
-): Promise<{ address: string | null; disagree: boolean }> {
+): Promise<{ address: string | null; disagree: boolean; unchecked: boolean }> {
   const answers = await Promise.allSettled(
     urls.map((url) =>
       createPublicClient({
@@ -26,24 +26,50 @@ export async function resolveEnsQuorum(
   return agreedAddress(answers);
 }
 
-/** The address all answering RPCs agree on; at least two must answer. */
+/**
+ * The address all answering RPCs agree on; at least two must answer.
+ * `unchecked` when fewer did, so nothing can be said about the name.
+ */
 export function agreedAddress(
   answers: PromiseSettledResult<`0x${string}` | null>[]
-): { address: string | null; disagree: boolean } {
+): { address: string | null; disagree: boolean; unchecked: boolean } {
   const ok = answers
     .filter(
       (a): a is PromiseFulfilledResult<`0x${string}` | null> =>
         a.status === "fulfilled"
     )
     .map((a) => a.value);
-  if (ok.length < 2) return { address: null, disagree: false };
+  if (ok.length < 2) return { address: null, disagree: false, unchecked: true };
   const [first, ...rest] = ok;
   const agree = rest.every((a) =>
     a == null || first == null ? a === first : isAddressEqual(a, first)
   );
-  if (!agree) return { address: null, disagree: true };
-  return { address: first?.toLowerCase() ?? null, disagree: false };
+  if (!agree) return { address: null, disagree: true, unchecked: false };
+  return {
+    address: first?.toLowerCase() ?? null,
+    disagree: false,
+    unchecked: false,
+  };
 }
+
+/**
+ * A name looked up again right before signing, against the address shown
+ * for it. Says why not when it can't be signed for: it now points somewhere
+ * else, or it couldn't be checked, which is not the same and is worth
+ * another try.
+ */
+export async function recheckEns(
+  name: string,
+  shown: string
+): Promise<"same" | "moved" | "unchecked"> {
+  const again = await resolveEnsQuorum(name);
+  if (again.unchecked || again.disagree) return "unchecked";
+  return again.address === shown.toLowerCase() ? "same" : "moved";
+}
+
+/** Why a name couldn't be checked before signing. */
+export const ensUncheckedMessage = (name: string) =>
+  `Couldn't confirm where ${name} points right now, so nothing was sent. Try again in a moment.`;
 
 /**
  * What someone typed into an address field: a 0x address, or an ENS name
