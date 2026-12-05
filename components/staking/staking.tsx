@@ -226,7 +226,19 @@ export function StakingProvider({ children }: { children: React.ReactNode }) {
     left.current = !isConnected;
     setResume(action);
     setOpen(false);
-    if (isConnected) await disconnectAsync().catch(() => {});
+    if (!isConnected) return;
+    try {
+      await disconnectAsync();
+    } catch {
+      // Still connected, so the connect screen can't be shown: put the
+      // dialog back as it was, instead of leaving the step waiting to
+      // reopen on some later account switch.
+      setResume(null);
+      setOpen(true);
+      toast.error(
+        "Couldn't disconnect the current wallet. Switch accounts in your wallet instead."
+      );
+    }
   }, [action, address, isConnected, disconnectAsync]);
   useEffect(() => {
     if (!resume) return;
@@ -2146,8 +2158,10 @@ function StakingFlow({
   };
   // Set or removed somewhere else, so the list it was opened from is stale.
   // The chain already has it, so any block from now on does too.
+  // Not after this dialog's own transaction, which reads the same once it
+  // confirms and has already noted its own, earlier block.
   useEffect(() => {
-    if (!alreadyDone) return;
+    if (!alreadyDone || tx.hash) return;
     getBlockNumber(config, { chainId: L2_CHAIN.id })
       .catch(() => undefined)
       .then(authorizationChanged);

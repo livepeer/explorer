@@ -116,7 +116,10 @@ describe("withAuthorization", () => {
       a,
     ]);
     expect(withAuthorization([a], "0xA", true, 5)).toEqual([a]);
-    expect(withAuthorization(undefined, "0xB", true, 5)).toHaveLength(1);
+  });
+  it("leaves a list that hasn't been read unread", () => {
+    expect(withAuthorization(undefined, "0xB", true, 5)).toBeUndefined();
+    expect(withAuthorization(undefined, "0xB", false)).toBeUndefined();
   });
   it("removes a wallet", () => {
     expect(withAuthorization([a], "0xA", false)).toEqual([]);
