@@ -87,18 +87,21 @@ import {
   shortAddress,
   toWei,
 } from "@/lib/format";
-import { resolveEnsQuorum } from "@/lib/hooks/address-input";
+import { ensUncheckedMessage, recheckEns } from "@/lib/hooks/address-input";
 import { LIVE_READ, refetchUntil } from "@/lib/hooks/live-read";
 import {
   useOrchestrators,
   useOrchestratorUpdates,
   usePrices,
   useProtocol,
+  useThirdPartyBonders,
 } from "@/lib/hooks/queries";
 import { useIsSafe } from "@/lib/hooks/safe";
 import { useAddresses, usePortfolioAccounts } from "@/lib/hooks/watchlist";
 import { useMigrationClaim } from "@/lib/migration/claim";
 import {
+  imitatedWallet,
+  imitationMessage,
   isUnauthorizedBonder,
   unauthorizedBonderMessage,
 } from "@/lib/staking/authorization";
@@ -174,6 +177,8 @@ export type StakingAction = (
   | {
       kind: "authorizeBonder";
       bonder: string;
+      /** The ENS name it was resolved from, re-checked before signing. */
+      ens?: string;
       authorized: boolean;
       /** The transfer this is for, offered again once it's done. */
       then?: StakingAction;
@@ -707,7 +712,9 @@ function AccountGate({
     // Keyed so a later account switch restarts the flow with fresh reads.
     return (
       <StakingFlow
-        key={`${active}:${action.kind}`}
+        key={`${active}:${action.kind}:${
+          action.kind === "authorizeBonder" ? action.bonder : ""
+        }`}
         action={action}
         onDone={onDone}
         signer={active}
@@ -1051,6 +1058,29 @@ function StakingFlow({
       query: { ...LIVE_READ, enabled: Boolean(authorizing && bm) },
     });
   const { name: bonderEns } = useIdentity(authorizing ? action.bonder : null);
+  // On-chain, so an orchestrator that's inactive now counts too.
+  const {
+    data: bonderOrchestrator,
+    isLoading: bonderOrchestratorLoading,
+    isError: bonderUnchecked,
+    refetch: checkBonderAgain,
+  } = useReadContract({
+    address: bm,
+    abi: bondingManager,
+    functionName: "isRegisteredTranscoder",
+    args: [(authorizing ? action.bonder : zeroAddress) as `0x${string}`],
+    chainId: L2_CHAIN.id,
+    query: { enabled: Boolean(authorizing && action.authorized && bm) },
+  });
+  // Already authorized wallets: in this wallet's history, so the likeliest
+  // to be imitated, along with the portfolio's own.
+  const {
+    data: authorizedNow,
+    isLoading: authorizedNowLoading,
+    refetch: loadAuthorizedAgain,
+  } = useThirdPartyBonders(
+    authorizing && action.authorized ? signer : undefined
+  );
   // LPT this wallet holds on Ethereum can't be delegated until it's bridged,
   // so the delegate form points to the bridge when there's some.
   const { bridge } = useBridge();
@@ -1862,8 +1892,11 @@ function StakingFlow({
         // A name is looked up again right before signing: if it now points
         // somewhere else, nothing is sent.
         if (picked?.ens) {
-          const again = await resolveEnsQuorum(picked.ens);
-          if (again.address !== picked.address) {
+          const again = await recheckEns(picked.ens, picked.address);
+          if (again === "unchecked") {
+            throw new Error(ensUncheckedMessage(picked.ens));
+          }
+          if (again === "moved") {
             toast.error(
               `${picked.ens} no longer resolves to the address shown. Choose the recipient again.`
             );
@@ -1879,7 +1912,28 @@ function StakingFlow({
     case "authorizeBonder": {
       const bonder = action.bonder.toLowerCase();
       const bonderLabel = portfolio.find((a) => a.address === bonder)?.label;
-      const bonderName = bonderLabel ?? bonderEns ?? shortAddress(bonder);
+      const bonderName =
+        bonderLabel ?? action.ens ?? bonderEns ?? shortAddress(bonder);
+      const imitated = action.authorized
+        ? imitatedWallet(bonder, [
+            ...portfolio,
+            ...(authorizedNow ?? []).map((b) => ({
+              address: b.bonder,
+              label: portfolio.find((a) => a.address === b.bonder)?.label,
+            })),
+          ])
+        : undefined;
+      // Nothing is signed until both checks are in. One that couldn't run
+      // isn't taken as passing.
+      const checking =
+        action.authorized &&
+        (bonderOrchestratorLoading || authorizedNowLoading);
+      const listUnchecked =
+        action.authorized && !authorizedNowLoading && authorizedNow == null;
+      const strangerOrchestrator =
+        action.authorized &&
+        bonderOrchestrator === true &&
+        !portfolio.some((a) => a.address === bonder);
       const resume = action.then;
       // Already as asked: nothing to sign.
       const alreadySet =
@@ -1892,7 +1946,16 @@ function StakingFlow({
       successTitle = action.authorized
         ? "Wallet authorized"
         : "Authorization removed";
-      canRun = canRun && bonderAuthorized != null && !alreadySet;
+      canRun =
+        canRun &&
+        bonderAuthorized != null &&
+        !alreadySet &&
+        (!action.authorized ||
+          (vouched &&
+            !imitated &&
+            !checking &&
+            !bonderUnchecked &&
+            !listUnchecked));
       alreadyDone = alreadySet;
       successBody = action.authorized
         ? resume
@@ -1927,9 +1990,65 @@ function StakingFlow({
                 : `${bonderName} isn't authorized to transfer stake into this wallet.`}
             </Notice>
           )}
+          {!alreadySet &&
+            (imitated ? (
+              <Notice tone="warning">{imitationMessage(imitated)}</Notice>
+            ) : listUnchecked ? (
+              <Notice tone="warning">
+                Couldn&apos;t load the wallets already authorized, to check this
+                address against them.{" "}
+                <button
+                  type="button"
+                  onClick={() => loadAuthorizedAgain()}
+                  className="cursor-pointer font-medium text-foreground underline-offset-2 hover:underline"
+                >
+                  Try again
+                </button>
+              </Notice>
+            ) : action.authorized && bonderUnchecked ? (
+              <Notice tone="warning">
+                Couldn&apos;t check whether {bonderName} is an orchestrator.{" "}
+                <button
+                  type="button"
+                  onClick={() => checkBonderAgain()}
+                  className="cursor-pointer font-medium text-foreground underline-offset-2 hover:underline"
+                >
+                  Try again
+                </button>
+              </Notice>
+            ) : strangerOrchestrator ? (
+              <Notice tone="warning">
+                This is an orchestrator that isn&apos;t in your portfolio. Only
+                authorize an orchestrator you run.
+              </Notice>
+            ) : null)}
+          {action.authorized && !alreadySet && !imitated && (
+            <label className="flex cursor-pointer items-start gap-2.5 text-ui-caption text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={vouched}
+                onChange={(e) => setVouched(e.target.checked)}
+                className="mt-0.5 size-4 shrink-0 cursor-pointer accent-(--primary)"
+              />
+              <span>I control {bonderName}.</span>
+            </label>
+          )}
         </>
       );
       run = async () => {
+        // As for a transfer: a name that now points somewhere else is never
+        // signed for.
+        if (action.ens && action.authorized) {
+          const again = await recheckEns(action.ens, bonder);
+          if (again === "unchecked") {
+            throw new Error(ensUncheckedMessage(action.ens));
+          }
+          if (again === "moved") {
+            throw new Error(
+              `${action.ens} no longer points to the address shown, so nothing was sent. Close this and authorize the wallet again from Manage authorized wallets.`
+            );
+          }
+        }
         await tx.send({
           address: bm!,
           abi: bondingManager,
