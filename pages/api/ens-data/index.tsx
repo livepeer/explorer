@@ -86,7 +86,7 @@ const handler = async (
       const { livepeerAccounts } = subgraphResult.data.data;
 
       // Validate and filter addresses
-      const addresses: string[] = (livepeerAccounts || [])
+      const addresses: string[] = livepeerAccounts
         .map((a) => a.id)
         .filter((id) => {
           const addressResult = AddressSchema.safeParse(id);

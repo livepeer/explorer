@@ -100,9 +100,6 @@ export const EnsNameSchema = z
  */
 export const LivepeerAccountsSubgraphSchema = z.object({
   data: z.object({
-    livepeerAccounts: z
-      .array(z.object({ id: z.string() }))
-      .nullable()
-      .optional(),
+    livepeerAccounts: z.array(z.object({ id: z.string() })),
   }),
 });

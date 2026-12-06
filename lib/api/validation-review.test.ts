@@ -2,6 +2,7 @@
 
 import { getEnsForAddress } from "@lib/api/ens";
 import {
+  GenerateProofInputSchema,
   GithubHandleSchema,
   RegionsSchema,
   TwitterHandleSchema,
@@ -10,6 +11,8 @@ import { l1PublicClient } from "@lib/chains";
 import { fetchWithRetry } from "@lib/fetchWithRetry";
 import { NextApiRequest, NextApiResponse } from "next";
 
+import ensDataHandler from "../../pages/api/ens-data";
+import generateProofHandler from "../../pages/api/generateProof";
 import pipelinesHandler from "../../pages/api/pipelines";
 import allScoresHandler from "../../pages/api/score";
 import scoreHandler from "../../pages/api/score/[address]";
@@ -253,6 +256,56 @@ describe("treasury proposal IDs", () => {
       expect(res.status).toHaveBeenCalledWith(400);
     }
   );
+});
+
+describe("claim proof amounts", () => {
+  const proofRequest = (amount: string) =>
+    ({
+      method: "POST",
+      body: {
+        account: address,
+        delegate: otherAddress,
+        stake: amount,
+        fees: amount,
+      },
+    } as NextApiRequest);
+
+  it("rejects amounts that do not fit in a uint256", async () => {
+    const res = response();
+    await generateProofHandler(proofRequest((2n ** 256n).toString()), res);
+    expect(res.status).toHaveBeenCalledWith(400);
+  });
+
+  it("accepts the largest uint256", () => {
+    expect(
+      GenerateProofInputSchema.safeParse(
+        proofRequest((2n ** 256n - 1n).toString()).body
+      ).success
+    ).toBe(true);
+  });
+});
+
+describe("ENS subgraph accounts", () => {
+  const subgraphReturns = (data: unknown) =>
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ data })));
+
+  it.each([{}, { livepeerAccounts: null }])(
+    "returns 502 for a malformed subgraph response %p",
+    async (data) => {
+      subgraphReturns(data);
+      const res = response();
+      await ensDataHandler(request({}), res);
+      expect(res.status).toHaveBeenCalledWith(502);
+    }
+  );
+
+  it("returns an empty list when the subgraph has no accounts", async () => {
+    subgraphReturns({ livepeerAccounts: [] });
+    const res = response();
+    await ensDataHandler(request({}), res);
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.json).toHaveBeenCalledWith([]);
+  });
 });
 
 describe("IPFS proposal text", () => {

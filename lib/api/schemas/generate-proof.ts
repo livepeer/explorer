@@ -1,14 +1,10 @@
 import { z } from "zod";
 
-import { AddressSchema } from "./common";
-
-const NumericStringSchema = z.string().regex(/^\d+$/, {
-  message: "Must be a numeric string",
-});
+import { AddressSchema, Uint256StringSchema } from "./common";
 
 export const GenerateProofInputSchema = z.object({
   account: AddressSchema,
   delegate: AddressSchema,
-  stake: NumericStringSchema,
-  fees: NumericStringSchema,
+  stake: Uint256StringSchema,
+  fees: Uint256StringSchema,
 });
