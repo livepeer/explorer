@@ -231,6 +231,9 @@ export function PortfolioView({
     [view]
   );
   const votes = useVoteInsights(holdings, scoped, canManage);
+  // Someone else's account (not in your portfolio): its problems are
+  // shown as facts about it, not as yours to fix.
+  const yours = manageable.length > 0;
   const bridge = useBridgeInsights(scoped, accounts);
   const { data: bridged = [] } = useBridgeWithdrawals(scoped);
   const arriving = usePendingDeposits(scoped);
@@ -251,11 +254,13 @@ export function PortfolioView({
           href: `/orchestrators/${d}`,
           title: (
             <>
-              {insightOrchestrator(d)} is not in the active set, so your stake
-              with it isn&apos;t earning.
+              {insightOrchestrator(d)} is not in the active set, so{" "}
+              {yours ? "your stake" : "stake"} with it isn&apos;t earning.
             </>
           ),
-          detail: "Consider switching to an active orchestrator.",
+          detail: yours
+            ? "Consider switching to an active orchestrator."
+            : undefined,
         });
         continue;
       }
@@ -281,9 +286,9 @@ export function PortfolioView({
           ),
           detail:
             perRound > 0
-              ? `Roughly ${formatLPT(
-                  missed * perRound
-                )} of rewards you didn't receive.`
+              ? `Roughly ${formatLPT(missed * perRound)} of rewards ${
+                  yours ? "you" : "this account"
+                } didn't receive.`
               : undefined,
         });
       }
@@ -344,6 +349,7 @@ export function PortfolioView({
     proposals,
     accounts,
     bridge,
+    yours,
   ]);
 
   if (error) return <ErrorNotice error={error} onRetry={() => refetch()} />;
@@ -379,8 +385,9 @@ export function PortfolioView({
   );
   // Problems costing the delegator rewards, lifted to the top of the page;
   // Safe actions and withdrawals wait in the list below. Votes have their
-  // own card at the top.
-  const urgent = insights.filter((i) => i.tone === "warning");
+  // own card at the top. Only on your own wallets: on someone else's,
+  // they wait in Needs attention without a banner calling you to act.
+  const urgent = yours ? insights.filter((i) => i.tone === "warning") : [];
   // Connected wallets with fees to withdraw, most first.
   const withdrawable =
     view?.positions
@@ -426,7 +433,11 @@ export function PortfolioView({
     <Section id="needs-attention">
       <SectionHeader
         title="Needs attention"
-        description="Pending Safe actions, bridge deposits to retry, and your orchestrators' last 30 rounds"
+        description={
+          yours
+            ? "Pending Safe actions, bridge deposits to retry, and your orchestrators' last 30 rounds"
+            : "This account's orchestrator over the last 30 rounds"
+        }
       />
       <Insights items={insights} />
     </Section>
