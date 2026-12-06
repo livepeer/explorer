@@ -2,7 +2,7 @@
 
 import { fireEvent, render, screen } from "@testing-library/react";
 import type { ComponentProps, ReactNode } from "react";
-import { useSimulateContract, useWriteContract } from "wagmi";
+import { useReadContract, useSimulateContract, useWriteContract } from "wagmi";
 
 import { getDelegatorStatus } from "../../lib/utils";
 import Footer from "./Footer";
@@ -52,9 +52,14 @@ jest.mock("@lib/utils", () => ({
   simulateNewActiveSetOrder: () => [],
 }));
 jest.mock("wagmi", () => ({
+  useReadContract: jest.fn(),
   useSimulateContract: jest.fn(),
   useWriteContract: jest.fn(),
 }));
+
+// BondingManager.DelegatorStatus values.
+const ON_CHAIN_PENDING = 0;
+const ON_CHAIN_BONDED = 1;
 
 type Props = ComponentProps<typeof Footer>;
 const address = "0x1111111111111111111111111111111111111111";
@@ -81,6 +86,7 @@ const propsFor = (amount: string): Props => ({
 
 beforeEach(() => {
   (getDelegatorStatus as jest.Mock).mockReturnValue("Bonded");
+  (useReadContract as jest.Mock).mockReturnValue({ data: undefined });
   // Return a config even for disabled queries to model cached simulation data.
   (useSimulateContract as jest.Mock).mockImplementation((options) => ({
     data: { request: { args: options.args } },
@@ -125,6 +131,58 @@ it("keeps pending delegators disabled even with a simulation config", () => {
   expect(screen.queryByText(/Looking to move your delegated stake/)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Undelegate" }));
   expect(writeContract).not.toHaveBeenCalled();
+});
+
+it("warns when the chain reports pending before the subgraph does", () => {
+  (useReadContract as jest.Mock).mockReturnValue({ data: ON_CHAIN_PENDING });
+  render(<Footer {...propsFor("1")} />);
+
+  const read = (useReadContract as jest.Mock).mock.calls.at(-1)![0];
+  expect(read.functionName).toBe("delegatorStatus");
+  expect(read.args).toEqual([address]);
+  expect(read.query.enabled).toBe(true);
+  expect(
+    (useSimulateContract as jest.Mock).mock.calls.at(-1)![0].query.enabled
+  ).toBe(false);
+  expect(screen.getByText(/Your account is in a pending state/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Undelegate" }));
+  expect(writeContract).not.toHaveBeenCalled();
+});
+
+it("trusts the chain over a subgraph that still reports pending", () => {
+  (getDelegatorStatus as jest.Mock).mockReturnValue("Pending");
+  (useReadContract as jest.Mock).mockReturnValue({ data: ON_CHAIN_BONDED });
+  render(<Footer {...propsFor("1")} />);
+
+  expect(screen.queryByText(/Your account is in a pending state/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Undelegate" }));
+  expect(writeContract).toHaveBeenCalled();
+});
+
+it("keys the on-chain status by round so a new round reads it again", () => {
+  const props = propsFor("1");
+  const roundProps = (id: string): Props => ({
+    ...props,
+    data: {
+      ...props.data,
+      currentRound: { id } as Props["data"]["currentRound"],
+    },
+  });
+  const { rerender } = render(<Footer {...roundProps("4375")} />);
+  const read = () => (useReadContract as jest.Mock).mock.calls.at(-1)![0];
+  expect(read().scopeKey).toBe("4375");
+
+  rerender(<Footer {...roundProps("4376")} />);
+  expect(read().scopeKey).toBe("4376");
+});
+
+it("only reads the on-chain status on the undelegate tab", () => {
+  const props = propsFor("1");
+  render(<Footer {...props} data={{ ...props.data, action: "delegate" }} />);
+
+  expect(
+    (useReadContract as jest.Mock).mock.calls.at(-1)![0].query.enabled
+  ).toBe(false);
 });
 
 it("requires confirmation before unbonding all stake", () => {

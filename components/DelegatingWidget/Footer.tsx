@@ -1,4 +1,5 @@
 import { TranscoderOrDelegateType } from "@components/DelegatingWidget";
+import { bondingManager } from "@lib/api/abis/main/BondingManager";
 import { EnsIdentity } from "@lib/api/types/get-ens";
 import {
   getDelegatorStatus,
@@ -16,13 +17,18 @@ import {
   useExpectedChainId,
   usePendingFeesAndStakeData,
 } from "hooks";
+import { useBondingManagerAddress } from "hooks/useContracts";
 import { CHAIN_INFO } from "lib/chains";
 import { useMemo } from "react";
+import { useReadContract } from "wagmi";
 
 import DelegationReview from "../DelegationReview";
 import Delegate from "./Delegate";
 import Footnote from "./Footnote";
 import Undelegate from "./Undelegate";
+
+// BondingManager.DelegatorStatus: Pending, Bonded, Unbonded.
+const ON_CHAIN_PENDING = 0;
 
 type FooterData = {
   isTransferStake: boolean;
@@ -95,6 +101,27 @@ const Footer = ({
     currentRound,
     action: delegationReviewAction,
   });
+  // Moving stake makes the delegator pending until the next round, but the
+  // subgraph can lag the new startRound, so ask the chain. Reading only on the
+  // undelegate tab refetches it each time the tab opens, and keying it by round
+  // reads it again when the round changes, which is when pending ends.
+  const { data: bondingManagerAddress } = useBondingManagerAddress();
+  const { data: onChainStatus } = useReadContract({
+    query: {
+      enabled:
+        action === "undelegate" &&
+        Boolean(bondingManagerAddress && accountAddress),
+    },
+    address: bondingManagerAddress,
+    abi: bondingManager,
+    functionName: "delegatorStatus",
+    args: [accountAddress ?? "0x"],
+    scopeKey: currentRound?.id,
+  });
+  const isPending =
+    onChainStatus === undefined
+      ? delegatorStatus === "Pending"
+      : onChainStatus === ON_CHAIN_PENDING;
   const stakeWei = useMemo(
     () =>
       delegatorPendingStakeAndFees?.pendingStake
@@ -218,12 +245,12 @@ const Footer = ({
         amountWei={amountWei}
         newPosPrev={newPosPrev}
         newPosNext={newPosNext}
-        disabled={!canUndelegate || delegatorStatus === "Pending"}
+        disabled={!canUndelegate || isPending}
         willDeactivate={willDeactivate}
       />
       {renderUnstakeWarnings(
         amount,
-        delegatorStatus,
+        isPending,
         isDelegated,
         sufficientStake,
         isMyTranscoder
@@ -239,12 +266,12 @@ export default Footer;
 
 function renderUnstakeWarnings(
   amount,
-  delegatorStatus,
+  isPending,
   isDelegated,
   sufficientStake,
   isMyTranscoder
 ) {
-  if (delegatorStatus === "Pending") {
+  if (isPending) {
     return (
       <Footnote>
         Your account is in a pending state. You can undelegate during the next
