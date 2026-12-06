@@ -29,20 +29,26 @@ withdraw fees) run in a single dialog flow from wherever they're relevant.
 ## How the portfolio numbers are computed
 
 The explorer reads the Livepeer subgraph, including the fields added in
-`livepeer/subgraph#217`: delegator `shares`, per-event `DelegatorSnapshot`s,
-and cumulative reward/fee factors on every pool. With those, history is exact
-rather than estimated:
+`livepeer/subgraph#217`: per-round `DelegatorSnapshot`s and cumulative
+reward/fee factors on every pool. With those, history is exact rather than
+estimated:
 
 ```
-stake[r]  = shares[r]   · CRF[r] / 1e27
-reward[r] = shares[r-1] · (CRF[r] − CRF[r-1]) / 1e27
-fees[r]   = shares[r-1] · (CFF[r] − CFF[r-1]) / 1e27
+percOf(a, n, d) = a · (n · 1e27 / d) / 1e27      (wei, each division rounds down)
+
+stake[r]  = percOf(bonded, CRF[r], CRF[start])
+reward[r] = stake[r] − stake[r-1], of the position held going into r
+fees[r]   = the same growth of percOf(bonded, CFF[r] − CFF[start], CRF[start])
 ```
 
-Rewards come from factor growth, never balance differences, so bonding,
-unbonding and moving stake are never mistaken for earnings. Self-delegated
-orchestrators also get their reward-cut commission reconstructed. See
-`lib/portfolio/compute.ts` and its tests.
+`bonded` is the stake as of the delegator's last claim, in round `start`, and
+the factors are each round's final ones: the contract's own `pendingStake()`
+arithmetic. A claim made before the orchestrator's reward call that round
+forfeits that reward, so claims are ordered against reward calls by block and
+log index. Rewards come from factor growth, never balance differences, so
+bonding, unbonding and moving stake are never mistaken for earnings.
+Self-delegated orchestrators also get their reward-cut commission
+reconstructed. See `lib/portfolio/compute.ts` and its tests.
 
 "Realised APR" is the yield actually paid over the last 30 rounds, compounded
 to a year, not a projection from protocol parameters. The orchestrator list
