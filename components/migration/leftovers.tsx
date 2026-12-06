@@ -50,9 +50,9 @@ type WaitingItem = {
 
 /**
  * The items for one address: its claim first, then what's to migrate. On
- * someone else's account, Claim goes (only the wallet itself can claim);
- * Migrate stays, as a quieter button, since its owner can sign with the CLI
- * and have any wallet send it.
+ * an account outside your portfolio, both go and the card only says what's
+ * there. Migrate still works for an address you can't connect (signed with
+ * livepeer_cli, sent from any wallet): add it to your portfolio first.
  */
 function useWaitingItems(
   account: string,
@@ -60,9 +60,8 @@ function useWaitingItems(
   claim: MigrationClaim | null | undefined,
   canAct: boolean
 ): WaitingItem[] {
-  const migrate = (kind: MigrationKind) => (
-    <MigrateAction account={account} kind={kind} canAct={canAct} />
-  );
+  const migrate = (kind: MigrationKind) =>
+    canAct ? <MigrateAction account={account} kind={kind} /> : null;
   const { open } = useStaking();
   const lockDelegate = useIdentity(leftovers?.locks?.delegate ?? null);
   const poolDelegate = useIdentity(claim?.poolDelegate ?? null);
@@ -153,13 +152,9 @@ function useWaitingItems(
 function MigrateAction({
   account,
   kind,
-  canAct,
 }: {
   account: string;
   kind: MigrationKind;
-  /** A wallet of yours: the primary action. Otherwise it's there for an
-   *  owner who signs elsewhere, so it doesn't call out to everyone else. */
-  canAct: boolean;
 }) {
   const { open } = useMigrate();
   const sent = useSentMigration(account, kind);
@@ -179,7 +174,7 @@ function MigrateAction({
   return (
     <Button
       size="sm"
-      variant={canAct ? "primary" : "outline"}
+      variant="primary"
       className="min-w-24"
       onClick={() => open({ account, kind })}
     >
