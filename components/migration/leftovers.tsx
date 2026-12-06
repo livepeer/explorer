@@ -2,6 +2,7 @@
 
 import { ExternalLink, History, Loader2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { toast } from "sonner";
 
 import { Avatar, Identity, useIdentity } from "@/components/identity";
 import { Card } from "@/components/page";
@@ -9,6 +10,7 @@ import { useStaking } from "@/components/staking/staking";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 import { formatETH, formatLPT, fromWei, shortAddress } from "@/lib/format";
+import { useAddresses } from "@/lib/hooks/watchlist";
 import { type MigrationClaim, useMigrationClaim } from "@/lib/migration/claim";
 import {
   type L1Leftovers,
@@ -52,7 +54,8 @@ type WaitingItem = {
  * The items for one address: its claim first, then what's to migrate. On
  * an account outside your portfolio, both go and the card only says what's
  * there. Migrate still works for an address you can't connect (signed with
- * livepeer_cli, sent from any wallet): add it to your portfolio first.
+ * livepeer_cli, sent from any wallet), so its owner gets a quiet way to add
+ * it to their portfolio, where the button is.
  */
 function useWaitingItems(
   account: string,
@@ -61,7 +64,11 @@ function useWaitingItems(
   canAct: boolean
 ): WaitingItem[] {
   const migrate = (kind: MigrationKind) =>
-    canAct ? <MigrateAction account={account} kind={kind} /> : null;
+    canAct ? (
+      <MigrateAction account={account} kind={kind} />
+    ) : (
+      <AddToMigrate account={account} />
+    );
   const { open } = useStaking();
   const lockDelegate = useIdentity(leftovers?.locks?.delegate ?? null);
   const poolDelegate = useIdentity(claim?.poolDelegate ?? null);
@@ -180,6 +187,28 @@ function MigrateAction({
     >
       Migrate
     </Button>
+  );
+}
+
+/**
+ * On an account outside your portfolio, in Migrate's place: not a call to
+ * action for a visitor, but the owner's way to it (adding the address shows
+ * Migrate, and its dialog takes a livepeer_cli signature).
+ */
+function AddToMigrate({ account }: { account: string }) {
+  const { name } = useIdentity(account);
+  const { add } = useAddresses();
+  return (
+    <button
+      type="button"
+      className="text-right text-ui-caption text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+      onClick={() => {
+        add(account, name ?? undefined);
+        toast(`Added ${name ?? shortAddress(account)} to your portfolio`);
+      }}
+    >
+      Yours? Add to portfolio to migrate
+    </button>
   );
 }
 
