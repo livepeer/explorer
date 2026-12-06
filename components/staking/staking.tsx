@@ -40,7 +40,7 @@ import {
   useWaitForTransactionReceipt,
   useWriteContract,
 } from "wagmi";
-import { readContract } from "wagmi/actions";
+import { getBlockNumber, readContract } from "wagmi/actions";
 
 import { useBridge } from "@/components/bridge/context";
 import { Identity, useIdentity } from "@/components/identity";
@@ -65,6 +65,7 @@ import { SafeProposed } from "@/components/wallet/safe-proposed";
 import { bondingManager } from "@/lib/abis/BondingManager";
 import { l2Migrator } from "@/lib/abis/L2Migrator";
 import { livepeerToken } from "@/lib/abis/LivepeerToken";
+import { roundsManager } from "@/lib/abis/RoundsManager";
 import {
   DELEGATION_EVENTS,
   REDELEGATION_EVENTS,
@@ -74,7 +75,7 @@ import {
 } from "@/lib/analytics";
 import { useL1Lpt } from "@/lib/bridge/withdrawals";
 import { cn } from "@/lib/cn";
-import { L2_CHAIN, L2_MIGRATOR, txUrl } from "@/lib/config";
+import { L2_CHAIN, L2_MIGRATOR, PROTOCOL_CONTRACTS, txUrl } from "@/lib/config";
 import {
   formatDuration,
   formatETH,
@@ -86,18 +87,21 @@ import {
   shortAddress,
   toWei,
 } from "@/lib/format";
-import { resolveEnsQuorum } from "@/lib/hooks/address-input";
+import { ensUncheckedMessage, recheckEns } from "@/lib/hooks/address-input";
 import { LIVE_READ, refetchUntil } from "@/lib/hooks/live-read";
 import {
   useOrchestrators,
   useOrchestratorUpdates,
   usePrices,
   useProtocol,
+  useThirdPartyBonders,
 } from "@/lib/hooks/queries";
 import { useIsSafe } from "@/lib/hooks/safe";
 import { useAddresses, usePortfolioAccounts } from "@/lib/hooks/watchlist";
 import { useMigrationClaim } from "@/lib/migration/claim";
 import {
+  imitatedWallet,
+  imitationMessage,
   isUnauthorizedBonder,
   unauthorizedBonderMessage,
 } from "@/lib/staking/authorization";
@@ -105,6 +109,11 @@ import {
   claimHeld,
   claimHeldMessage,
   isClaimHeldError,
+  missesFeesMessage,
+  missesRewardsMessage,
+  receiverMissesFeesMessage,
+  settlesEarly,
+  type Settling,
 } from "@/lib/staking/claim-hold";
 import { useProtocolContract } from "@/lib/staking/contracts";
 import {
@@ -118,6 +127,11 @@ import {
   simulateHint,
   transferHints,
 } from "@/lib/staking/hints";
+import {
+  noteAuthorizationChange,
+  type ThirdPartyBonder,
+  withAuthorization,
+} from "@/lib/subgraph/authorizations";
 import type { Orchestrator } from "@/lib/subgraph/network";
 import { refreshWhenIndexed } from "@/lib/subgraph/sync";
 import { REVERTED } from "@/lib/tx";
@@ -163,6 +177,8 @@ export type StakingAction = (
   | {
       kind: "authorizeBonder";
       bonder: string;
+      /** The ENS name it was resolved from, re-checked before signing. */
+      ens?: string;
       authorized: boolean;
       /** The transfer this is for, offered again once it's done. */
       then?: StakingAction;
@@ -189,10 +205,13 @@ const StakingContext = createContext<{
 
 export const useStaking = () => useContext(StakingContext);
 
+/** How long a step waits for a wallet once the connect screen is closed. */
+const RESUME_GRACE_MS = 60_000;
+
 export function StakingProvider({ children }: { children: React.ReactNode }) {
   const [action, setAction] = useState<StakingAction | null>(null);
   const [open, setOpen] = useState(false);
-  const { isConnected } = useAccount();
+  const { address, isConnected } = useAccount();
   const { openConnectModal, connectModalOpen } = useConnectModal();
   const { disconnectAsync } = useDisconnect();
 
@@ -201,30 +220,54 @@ export function StakingProvider({ children }: { children: React.ReactNode }) {
   // wallet connects. The same for every wallet, so there's one way to do it.
   const [resume, setResume] = useState<StakingAction | null>(null);
   const shownConnect = useRef(false);
+  // The account connected when this started, and whether it has gone since:
+  // either a different account or a new connection picks the action back up,
+  // however it came about (the connect screen, or the wallet itself).
+  const leaving = useRef<string | null>(null);
+  const left = useRef(false);
   const connect = useCallback(async () => {
     if (!action) return;
     shownConnect.current = false;
+    leaving.current = address?.toLowerCase() ?? null;
+    left.current = !isConnected;
     setResume(action);
     setOpen(false);
-    if (isConnected) await disconnectAsync().catch(() => {});
-  }, [action, isConnected, disconnectAsync]);
+    if (!isConnected) return;
+    try {
+      await disconnectAsync();
+    } catch {
+      // Still connected, so the connect screen can't be shown: put the
+      // dialog back as it was, instead of leaving the step waiting to
+      // reopen on some later account switch.
+      setResume(null);
+      setOpen(true);
+      toast.error(
+        "Couldn't disconnect the current wallet. Switch accounts in your wallet instead."
+      );
+    }
+  }, [action, address, isConnected, disconnectAsync]);
   useEffect(() => {
     if (!resume) return;
-    if (!isConnected && !shownConnect.current && openConnectModal) {
-      shownConnect.current = true;
-      openConnectModal();
-    } else if (isConnected && shownConnect.current) {
+    if (!isConnected) {
+      left.current = true;
+      if (!shownConnect.current && openConnectModal) {
+        shownConnect.current = true;
+        openConnectModal();
+      }
+    } else if (left.current || address?.toLowerCase() !== leaving.current) {
       setAction(resume);
       setOpen(true);
       setResume(null);
     }
-  }, [resume, isConnected, openConnectModal]);
-  // Closed the connect screen without connecting: don't reopen later.
-  const wasOpen = useRef(false);
+  }, [resume, isConnected, address, openConnectModal]);
+  // Closed the connect screen without connecting: don't reopen much later.
+  // Not at once, though. The screen also closes on its own around a
+  // disconnect, and the account can be chosen in the wallet instead.
   useEffect(() => {
-    if (wasOpen.current && !connectModalOpen && !isConnected) setResume(null);
-    wasOpen.current = connectModalOpen;
-  }, [connectModalOpen, isConnected]);
+    if (!resume || isConnected || connectModalOpen) return;
+    const t = setTimeout(() => setResume(null), RESUME_GRACE_MS);
+    return () => clearTimeout(t);
+  }, [resume, isConnected, connectModalOpen]);
 
   // The dialog opens either way; with nothing connected, its first step is
   // connecting.
@@ -623,6 +666,15 @@ function OrchestratorName({ address }: { address: string }) {
 
 /* ── Account gate ────────────────────────────────────────────────────────── */
 
+/** The actions that settle this round's earnings, as their note names them. */
+const SETTLING: Partial<Record<StakingAction["kind"], Settling>> = {
+  delegate: { doing: "Delegating", verb: "delegate" },
+  undelegate: { doing: "Undelegating", verb: "undelegate" },
+  rebond: { doing: "Redelegating", verb: "redelegate" },
+  withdrawFees: { doing: "Withdrawing", verb: "withdraw" },
+  transfer: { doing: "Transferring", verb: "transfer" },
+};
+
 const VERB: Record<StakingAction["kind"], string> = {
   delegate: "delegate",
   undelegate: "undelegate",
@@ -660,7 +712,9 @@ function AccountGate({
     // Keyed so a later account switch restarts the flow with fresh reads.
     return (
       <StakingFlow
-        key={`${active}:${action.kind}`}
+        key={`${active}:${action.kind}:${
+          action.kind === "authorizeBonder" ? action.bonder : ""
+        }`}
         action={action}
         onDone={onDone}
         signer={active}
@@ -771,7 +825,7 @@ function StakingFlow({
     chainId: L2_CHAIN.id,
     query: { ...LIVE_READ, enabled: Boolean(token && address && bm) },
   });
-  const { data: delegatorInfo } = useReadContract({
+  const { data: delegatorInfo, isLoading: delegatorLoading } = useReadContract({
     address: bm,
     abi: bondingManager,
     functionName: "getDelegator",
@@ -818,11 +872,18 @@ function StakingFlow({
   // depends on the wallet's own orchestrator, not the one the stake comes
   // from.
   const claiming = action.kind === "claimMigrated";
+  // The actions that settle this wallet's earnings for the round, which is
+  // read off its own orchestrator too.
+  const settling = SETTLING[action.kind] != null;
   const ownDelegate =
     currentDelegate && !/^0x0+$/.test(currentDelegate)
       ? (currentDelegate.toLowerCase() as `0x${string}`)
       : undefined;
-  const { data: ownOrchestrator } = useReadContracts({
+  const {
+    data: ownOrchestrator,
+    isError: ownOrchestratorUnread,
+    isLoading: ownOrchestratorLoading,
+  } = useReadContracts({
     allowFailure: false,
     contracts: [
       {
@@ -840,23 +901,72 @@ function StakingFlow({
         chainId: L2_CHAIN.id,
       },
     ],
-    query: { ...LIVE_READ, enabled: Boolean(claiming && bm && ownDelegate) },
+    query: {
+      ...LIVE_READ,
+      enabled: Boolean((claiming || settling) && bm && ownDelegate),
+    },
   });
-  const { name: ownDelegateEns } = useIdentity(claiming ? ownDelegate : null);
+  const { name: ownDelegateEns } = useIdentity(
+    claiming || settling ? ownDelegate : null
+  );
   const ownDelegateName =
     ownDelegateEns ?? (ownDelegate ? shortAddress(ownDelegate) : "");
+  // The round from the chain, like the rest: the subgraph's can be the last
+  // one for a minute after it turns, which would read as settled already.
+  // At its pinned address: only read, so it needn't wait on the registry,
+  // and it can't be skipped while that's being looked up.
+  const {
+    data: chainRound,
+    isError: roundUnread,
+    isLoading: roundLoading,
+  } = useReadContract({
+    address: PROTOCOL_CONTRACTS.RoundsManager,
+    abi: roundsManager,
+    functionName: "currentRound",
+    chainId: L2_CHAIN.id,
+    query: { ...LIVE_READ, enabled: claiming || settling },
+  });
+  const currentRound =
+    chainRound != null
+      ? Number(chainRound)
+      : roundUnread
+      ? protocol?.currentRound
+      : undefined;
+  const ownRound =
+    delegatorInfo != null && currentRound != null
+      ? {
+          bonded: (delegatorInfo as readonly unknown[])[0] as bigint,
+          lastClaimRound: Number((delegatorInfo as readonly unknown[])[5]),
+          currentRound,
+        }
+      : null;
+  const ownReward = ownOrchestrator && {
+    orchestratorActive: ownOrchestrator[0],
+    lastRewardRound: Number(ownOrchestrator[1][0]),
+  };
   const claimIsHeld =
     claiming &&
-    delegatorInfo != null &&
-    ownOrchestrator != null &&
-    protocol != null &&
-    claimHeld({
-      bonded: (delegatorInfo as readonly bigint[])[0],
-      lastClaimRound: Number((delegatorInfo as readonly bigint[])[5]),
-      currentRound: protocol.currentRound,
-      orchestratorActive: ownOrchestrator[0],
-      lastRewardRound: Number(ownOrchestrator[1][0]),
-    });
+    ownRound != null &&
+    ownReward != null &&
+    claimHeld({ ...ownRound, ...ownReward });
+  // Nothing until the reward call is read, so the note never changes under
+  // you; if it can't be, what's true either way.
+  const settles =
+    !settling || ownRound == null
+      ? null
+      : ownReward != null
+      ? settlesEarly({ ...ownRound, ...ownReward })
+      : ownOrchestratorUnread
+      ? settlesEarly({
+          ...ownRound,
+          orchestratorActive: false,
+          lastRewardRound: 0,
+        })
+      : null;
+
+  // Not signed for until what it gives up has been read (or can't be).
+  const settlesUnknown =
+    settling && (delegatorLoading || ownOrchestratorLoading || roundLoading);
 
   // Delegating: the orchestrator's recent cut changes, for a sharp rise.
   // A window's span further back, for the cut in force when it opened.
@@ -924,7 +1034,7 @@ function StakingFlow({
       delegate: delegate && !/^0x0+$/.test(delegate) ? delegate : null,
     };
   });
-  const { data: receiverInfo } = useReadContract({
+  const { data: receiverInfo, isLoading: receiverLoading } = useReadContract({
     address: bm,
     abi: bondingManager,
     functionName: "getDelegator",
@@ -948,6 +1058,29 @@ function StakingFlow({
       query: { ...LIVE_READ, enabled: Boolean(authorizing && bm) },
     });
   const { name: bonderEns } = useIdentity(authorizing ? action.bonder : null);
+  // On-chain, so an orchestrator that's inactive now counts too.
+  const {
+    data: bonderOrchestrator,
+    isLoading: bonderOrchestratorLoading,
+    isError: bonderUnchecked,
+    refetch: checkBonderAgain,
+  } = useReadContract({
+    address: bm,
+    abi: bondingManager,
+    functionName: "isRegisteredTranscoder",
+    args: [(authorizing ? action.bonder : zeroAddress) as `0x${string}`],
+    chainId: L2_CHAIN.id,
+    query: { enabled: Boolean(authorizing && action.authorized && bm) },
+  });
+  // Already authorized wallets: in this wallet's history, so the likeliest
+  // to be imitated, along with the portfolio's own.
+  const {
+    data: authorizedNow,
+    isLoading: authorizedNowLoading,
+    refetch: loadAuthorizedAgain,
+  } = useThirdPartyBonders(
+    authorizing && action.authorized ? signer : undefined
+  );
   // LPT this wallet holds on Ethereum can't be delegated until it's bridged,
   // so the delegate form points to the bridge when there's some.
   const { bridge } = useBridge();
@@ -1034,6 +1167,11 @@ function StakingFlow({
     receiverInfo != null &&
     receiverBonded === 0n &&
     (!receiverDelegate || /^0x0+$/.test(receiverDelegate));
+  const receiverSettles =
+    receiverInfo != null &&
+    currentRound != null &&
+    receiverBonded > 0n &&
+    Number((receiverInfo as readonly unknown[])[5]) < currentRound;
   const landsWith =
     receiverInfo == null
       ? undefined
@@ -1071,6 +1209,14 @@ function StakingFlow({
       enabled: Boolean(transferring && bm && receiver),
     },
   });
+
+  // The receiver the transfer was last found possible for. Kept while a new
+  // amount is checked, so the notes below don't come and go with each digit.
+  const [clearedFor, setClearedFor] = useState<string | null>(null);
+  useEffect(() => {
+    if (simulation.isSuccess) setClearedFor(receiver);
+    else if (simulation.isError) setClearedFor(null);
+  }, [simulation.isSuccess, simulation.isError, receiver]);
 
   // Delegation intent: the first time the form has an amount, typed, from
   // Max or pre-filled. Switching orchestrator counts as a redelegation
@@ -1110,6 +1256,8 @@ function StakingFlow({
   let next: { label: string; action: StakingAction } | null = null;
   // Nothing left to sign: the chain already has what this would set.
   let alreadyDone = false;
+  // Waiting on a check that decides whether this can be signed.
+  let checking = false;
 
   const needsApproval =
     action.kind === "delegate" &&
@@ -1120,6 +1268,26 @@ function StakingFlow({
   // Inside Safe{Wallet} the approval rides along with the delegation.
   const safeApp = connector?.id === "safe";
   const batchApproval = safeApp && needsApproval;
+
+  const switching =
+    action.kind === "delegate" &&
+    ownDelegate != null &&
+    ownDelegate !== action.to.toLowerCase();
+  const settleAs = switching
+    ? { doing: "Switching", verb: "switch" }
+    : SETTLING[action.kind];
+  const settleWarning =
+    settleAs && settles === "rewards"
+      ? missesRewardsMessage(settleAs, ownDelegateName)
+      : null;
+  // Advice only with enough of the round left for it to matter.
+  const adviseLater = nextRoundIn != null && nextRoundIn >= 3600;
+  const roundLeft =
+    nextRoundIn == null || nextRoundIn <= 60
+      ? undefined
+      : nextRoundIn >= 3600
+      ? `${Math.round(nextRoundIn / 3600)}h`
+      : `${Math.round(nextRoundIn / 60)}m`;
 
   switch (action.kind) {
     case "delegate": {
@@ -1570,6 +1738,26 @@ function StakingFlow({
           ? stakeWith(fromWei(receiverBonded), receiverDelegate)
           : "No stake · not in your portfolio";
       };
+      // Where it lands and what it costs, in one box.
+      const landing =
+        receiver && landsWith && !unauthorized && !blocked ? landsWith : null;
+      const elsewhere = Boolean(
+        landing && !receiverFresh && landing !== currentDelegate?.toLowerCase()
+      );
+      const cleared =
+        Boolean(receiver) && clearedFor === receiver && !pendingDelegator;
+      const missesFees =
+        settleWarning && receiverSettles
+          ? receiverMissesFeesMessage(toName, roundLeft)
+          : missesFeesMessage(SETTLING.transfer!, {
+              you: settles === "fees",
+              receiver: receiverSettles ? toName : undefined,
+              left: roundLeft,
+              advise: adviseLater,
+            });
+      const costs = cleared
+        ? [settleWarning, missesFees].filter(Boolean).join(" ")
+        : "";
       title = "Transfer stake";
       description =
         "Transfers delegated LPT to another wallet without undelegating, so there's no unlock period and it keeps earning. Only the receiving wallet can transfer it back.";
@@ -1582,7 +1770,10 @@ function StakingFlow({
         amountWei > 0n &&
         Number(amount) <= max + 1e-9 &&
         !pendingDelegator &&
+        !receiverLoading &&
         simulation.isSuccess;
+      checking =
+        Boolean(receiver) && !pendingDelegator && simulation.isFetching;
       const sender = portfolio.find((a) => a.address === signer);
       body = (
         <>
@@ -1653,24 +1844,33 @@ function StakingFlow({
             </Notice>
           ) : blocked ? (
             <Notice tone="warning">{blocked}</Notice>
-          ) : landsWith && receiver ? (
-            receiverFresh ? (
-              <Notice>
-                It stays with <OrchestratorName address={landsWith} /> and
-                starts earning in {toName} from the next round.
-              </Notice>
-            ) : landsWith === currentDelegate?.toLowerCase() ? (
-              <Notice>
-                It&apos;s added to {toName}&apos;s stake with{" "}
-                <OrchestratorName address={landsWith} />.
-              </Notice>
-            ) : (
-              <Notice tone="warning">
-                {toName} is delegated to{" "}
-                <OrchestratorName address={landsWith} />, so the stake goes
-                there, not to <OrchestratorName address={action.delegate} />.
-              </Notice>
-            )
+          ) : landing || costs ? (
+            <Notice
+              tone={
+                elsewhere || (cleared && settleWarning) ? "warning" : undefined
+              }
+            >
+              {!landing ? null : receiverFresh ? (
+                <p>
+                  The stake stays with <OrchestratorName address={landing} />{" "}
+                  and starts earning in {toName} from the next round.
+                </p>
+              ) : elsewhere ? (
+                <p>
+                  {toName} is delegated to{" "}
+                  <OrchestratorName address={landing} />, so the stake goes
+                  there, not to <OrchestratorName address={action.delegate} />.
+                </p>
+              ) : (
+                <p>
+                  This adds{" "}
+                  {amountWei > 0n ? formatLPT(Number(amount)) : "the amount"} to{" "}
+                  {toName}&apos;s stake with{" "}
+                  <OrchestratorName address={landing} />.
+                </p>
+              )}
+              {costs && <p className={landing ? "mt-2" : undefined}>{costs}</p>}
+            </Notice>
           ) : null}
           {picked && (
             <label className="flex cursor-pointer items-start gap-2.5 text-ui-caption text-muted-foreground">
@@ -1692,8 +1892,11 @@ function StakingFlow({
         // A name is looked up again right before signing: if it now points
         // somewhere else, nothing is sent.
         if (picked?.ens) {
-          const again = await resolveEnsQuorum(picked.ens);
-          if (again.address !== picked.address) {
+          const again = await recheckEns(picked.ens, picked.address);
+          if (again === "unchecked") {
+            throw new Error(ensUncheckedMessage(picked.ens));
+          }
+          if (again === "moved") {
             toast.error(
               `${picked.ens} no longer resolves to the address shown. Choose the recipient again.`
             );
@@ -1709,20 +1912,50 @@ function StakingFlow({
     case "authorizeBonder": {
       const bonder = action.bonder.toLowerCase();
       const bonderLabel = portfolio.find((a) => a.address === bonder)?.label;
-      const bonderName = bonderLabel ?? bonderEns ?? shortAddress(bonder);
+      const bonderName =
+        bonderLabel ?? action.ens ?? bonderEns ?? shortAddress(bonder);
+      const imitated = action.authorized
+        ? imitatedWallet(bonder, [
+            ...portfolio,
+            ...(authorizedNow ?? []).map((b) => ({
+              address: b.bonder,
+              label: portfolio.find((a) => a.address === b.bonder)?.label,
+            })),
+          ])
+        : undefined;
+      // Nothing is signed until both checks are in. One that couldn't run
+      // isn't taken as passing.
+      const checking =
+        action.authorized &&
+        (bonderOrchestratorLoading || authorizedNowLoading);
+      const listUnchecked =
+        action.authorized && !authorizedNowLoading && authorizedNow == null;
+      const strangerOrchestrator =
+        action.authorized &&
+        bonderOrchestrator === true &&
+        !portfolio.some((a) => a.address === bonder);
       const resume = action.then;
       // Already as asked: nothing to sign.
       const alreadySet =
         bonderAuthorized != null && bonderAuthorized === action.authorized;
       title = action.authorized ? "Authorize wallet" : "Remove authorization";
       description = action.authorized
-        ? `Lets ${bonderName} transfer stake into this wallet. It can't move stake out or act for it. Only authorize a wallet you control.`
+        ? `Lets ${bonderName} transfer stake into this wallet. It can't move stake out, but each transfer settles this wallet's earnings for the round, which can cost you that round's later fees. Only authorize a wallet you control.`
         : `Stops ${bonderName} from transferring stake into this wallet. Stake already here isn't affected.`;
       cta = action.authorized ? "Authorize" : "Remove";
       successTitle = action.authorized
         ? "Wallet authorized"
         : "Authorization removed";
-      canRun = canRun && bonderAuthorized != null && !alreadySet;
+      canRun =
+        canRun &&
+        bonderAuthorized != null &&
+        !alreadySet &&
+        (!action.authorized ||
+          (vouched &&
+            !imitated &&
+            !checking &&
+            !bonderUnchecked &&
+            !listUnchecked));
       alreadyDone = alreadySet;
       successBody = action.authorized
         ? resume
@@ -1757,9 +1990,65 @@ function StakingFlow({
                 : `${bonderName} isn't authorized to transfer stake into this wallet.`}
             </Notice>
           )}
+          {!alreadySet &&
+            (imitated ? (
+              <Notice tone="warning">{imitationMessage(imitated)}</Notice>
+            ) : listUnchecked ? (
+              <Notice tone="warning">
+                Couldn&apos;t load the wallets already authorized, to check this
+                address against them.{" "}
+                <button
+                  type="button"
+                  onClick={() => loadAuthorizedAgain()}
+                  className="cursor-pointer font-medium text-foreground underline-offset-2 hover:underline"
+                >
+                  Try again
+                </button>
+              </Notice>
+            ) : action.authorized && bonderUnchecked ? (
+              <Notice tone="warning">
+                Couldn&apos;t check whether {bonderName} is an orchestrator.{" "}
+                <button
+                  type="button"
+                  onClick={() => checkBonderAgain()}
+                  className="cursor-pointer font-medium text-foreground underline-offset-2 hover:underline"
+                >
+                  Try again
+                </button>
+              </Notice>
+            ) : strangerOrchestrator ? (
+              <Notice tone="warning">
+                This is an orchestrator that isn&apos;t in your portfolio. Only
+                authorize an orchestrator you run.
+              </Notice>
+            ) : null)}
+          {action.authorized && !alreadySet && !imitated && (
+            <label className="flex cursor-pointer items-start gap-2.5 text-ui-caption text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={vouched}
+                onChange={(e) => setVouched(e.target.checked)}
+                className="mt-0.5 size-4 shrink-0 cursor-pointer accent-(--primary)"
+              />
+              <span>I control {bonderName}.</span>
+            </label>
+          )}
         </>
       );
       run = async () => {
+        // As for a transfer: a name that now points somewhere else is never
+        // signed for.
+        if (action.ens && action.authorized) {
+          const again = await recheckEns(action.ens, bonder);
+          if (again === "unchecked") {
+            throw new Error(ensUncheckedMessage(action.ens));
+          }
+          if (again === "moved") {
+            throw new Error(
+              `${action.ens} no longer points to the address shown, so nothing was sent. Close this and authorize the wallet again from Manage authorized wallets.`
+            );
+          }
+        }
         await tx.send({
           address: bm!,
           abi: bondingManager,
@@ -1985,13 +2274,33 @@ function StakingFlow({
     ? undefined
     : tx.hash ?? (approveTx.busy ? approveTx.hash : undefined);
   // Wait for the Safe check, so a proposal is never tracked as a transaction.
-  canRun = canRun && isSafe !== undefined;
+  canRun = canRun && isSafe !== undefined && !settlesUnknown;
 
+  // The list of authorized wallets comes from the subgraph, which trails the
+  // chain and can answer from an indexer that is further behind. So a change
+  // known here is shown at once, and the list is then read as of its block.
+  const authorizationChanged = async (block: bigint | undefined) => {
+    if (action.kind !== "authorizeBonder") return;
+    const queryKey = ["third-party-bonders", signer];
+    if (block != null) noteAuthorizationChange(signer, block);
+    // A read from before the change, still on its way, would undo it.
+    await queryClient.cancelQueries({ queryKey });
+    queryClient.setQueryData<ThirdPartyBonder[]>(queryKey, (list) =>
+      withAuthorization(list, action.bonder, action.authorized)
+    );
+    refreshWhenIndexed(queryClient, block, [queryKey]);
+  };
   // Set or removed somewhere else, so the list it was opened from is stale.
+  // The chain already has it, so any block from now on does too.
+  // Not after this dialog's own transaction, which reads the same once it
+  // confirms and has already noted its own, earlier block.
   useEffect(() => {
-    if (!alreadyDone) return;
-    queryClient.invalidateQueries({ queryKey: ["third-party-bonders"] });
-  }, [alreadyDone, queryClient]);
+    if (!alreadyDone || tx.hash) return;
+    getBlockNumber(config, { chainId: L2_CHAIN.id })
+      .catch(() => undefined)
+      .then(authorizationChanged);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [alreadyDone]);
 
   useEffect(() => {
     if (tx.reverted || approveTx.reverted) setError(REVERTED);
@@ -2009,7 +2318,7 @@ function StakingFlow({
     // An authorization changes nothing the portfolio shows.
     if (authorizing) {
       toast.success(successTitle, { action: view });
-      refreshWhenIndexed(queryClient, tx.block, [["third-party-bonders"]]);
+      authorizationChanged(tx.block);
       return;
     }
     // A claim is read on-chain, so it can refresh now.
@@ -2059,9 +2368,7 @@ function StakingFlow({
             onExecuted={(block) => {
               refresh();
               if (authorizing) {
-                refreshWhenIndexed(queryClient, block, [
-                  ["third-party-bonders"],
-                ]);
+                authorizationChanged(block);
                 toast.success(successTitle);
                 return;
               }
@@ -2111,6 +2418,20 @@ function StakingFlow({
               </Notice>
             )}
             {body}
+            {/* Transfer stake places its own, above its checkbox. */}
+            {!transferring &&
+              !pendingDelegator &&
+              (settleWarning ? (
+                <Notice tone="warning">{settleWarning}</Notice>
+              ) : settleAs && settles === "fees" ? (
+                <Notice>
+                  {missesFeesMessage(settleAs, {
+                    you: true,
+                    left: roundLeft,
+                    advise: adviseLater,
+                  })}
+                </Notice>
+              ) : null)}
             {error && (
               <p className="text-ui-caption text-destructive">{error}</p>
             )}
@@ -2155,7 +2476,7 @@ function StakingFlow({
           <Button
             variant="primary"
             className="w-full sm:w-auto"
-            disabled={!canRun || busy}
+            disabled={!canRun || busy || checking}
             onClick={async () => {
               setError(null);
               try {
@@ -2165,11 +2486,15 @@ function StakingFlow({
               }
             }}
           >
-            {(busy || syncingApproval) && <Loader2 className="animate-spin" />}
+            {(busy || syncingApproval || checking) && (
+              <Loader2 className="animate-spin" />
+            )}
             {stage === "sign"
               ? "Confirm in wallet…"
               : stage === "confirm"
               ? "Confirming…"
+              : checking
+              ? "Checking…"
               : cta}
           </Button>
         )}

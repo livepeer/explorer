@@ -45,7 +45,7 @@ import {
   formatNumber,
   shortAddress,
 } from "@/lib/format";
-import { useThirdPartyBonders } from "@/lib/hooks/queries";
+import { useThirdPartyBondersMenu } from "@/lib/hooks/queries";
 import { type PortfolioAccount, useAddresses } from "@/lib/hooks/watchlist";
 import type { Orchestrator } from "@/lib/subgraph/network";
 
@@ -158,7 +158,7 @@ function RowActions({
   const account = position.account;
   const saved = list.some((w) => w.address === account.address);
   // Offered only once some wallet has been authorized.
-  const { data: bonders } = useThirdPartyBonders(
+  const { hasBonders, onOpenChange } = useThirdPartyBondersMenu(
     canManage ? account.address : null
   );
   const [showAuthorized, setShowAuthorized] = useState(false);
@@ -192,7 +192,7 @@ function RowActions({
         open={showAuthorized}
         onOpenChange={setShowAuthorized}
       />
-      <Menu>
+      <Menu onOpenChange={onOpenChange}>
         <MenuTrigger
           render={
             <Button
@@ -271,8 +271,8 @@ function RowActions({
               </MenuItem>
             </>
           )}
-          {(saved || Boolean(bonders?.length)) && <MenuSeparator />}
-          {Boolean(bonders?.length) && (
+          {(saved || hasBonders) && <MenuSeparator />}
+          {hasBonders && (
             <MenuItem onClick={() => setShowAuthorized(true)}>
               <ShieldCheck /> Manage authorized wallets
             </MenuItem>

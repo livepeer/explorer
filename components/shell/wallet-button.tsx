@@ -40,7 +40,7 @@ import {
 import { cn } from "@/lib/cn";
 import { formatLPT, fromWei, shortAddress } from "@/lib/format";
 import { useConnectWallet } from "@/lib/hooks/connect";
-import { usePortfolio, useThirdPartyBonders } from "@/lib/hooks/queries";
+import { usePortfolio, useThirdPartyBondersMenu } from "@/lib/hooks/queries";
 import {
   type PortfolioAccount,
   useAddresses,
@@ -102,9 +102,9 @@ function AccountActions({
 }) {
   // Here as well as on a position, which a wallet with nothing delegated
   // doesn't have. Read before the submenu opens, so it doesn't shift.
-  const { data: bonders } = useThirdPartyBonders(a.address);
+  const { hasBonders, onOpenChange } = useThirdPartyBondersMenu(a.address);
   return (
-    <MenuSub>
+    <MenuSub onOpenChange={onOpenChange}>
       <MenuSubTrigger
         aria-label={`Actions for ${a.label ?? a.address}`}
         className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none hover:text-foreground data-highlighted:bg-hover data-popup-open:bg-hover data-popup-open:text-foreground"
@@ -118,7 +118,7 @@ function AccountActions({
         <MenuItem onClick={onRename}>
           <Pencil /> Rename…
         </MenuItem>
-        {Boolean(bonders?.length) && (
+        {hasBonders && (
           <MenuItem onClick={onManageAuthorized}>
             <ShieldCheck /> Manage authorized wallets
           </MenuItem>

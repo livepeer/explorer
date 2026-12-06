@@ -1,4 +1,4 @@
-import { agreedAddress } from "./address-input";
+import { agreedAddress, recheckEns } from "./address-input";
 
 const A = "0x00000000000000000000000000000000000000Aa";
 const B = "0x00000000000000000000000000000000000000bB";
@@ -11,13 +11,14 @@ describe("agreedAddress", () => {
   it("accepts an address two RPCs agree on", () => {
     expect(
       agreedAddress([ok(A), ok(A.toLowerCase() as `0x${string}`)])
-    ).toEqual({ address: A.toLowerCase(), disagree: false });
+    ).toEqual({ address: A.toLowerCase(), disagree: false, unchecked: false });
   });
 
   it("refuses a name the RPCs disagree on", () => {
     expect(agreedAddress([ok(A), ok(B)])).toEqual({
       address: null,
       disagree: true,
+      unchecked: false,
     });
   });
 
@@ -25,6 +26,7 @@ describe("agreedAddress", () => {
     expect(agreedAddress([ok(A), failed])).toEqual({
       address: null,
       disagree: false,
+      unchecked: true,
     });
   });
 
@@ -32,6 +34,14 @@ describe("agreedAddress", () => {
     expect(agreedAddress([ok(A), ok(null)])).toEqual({
       address: null,
       disagree: true,
+      unchecked: false,
     });
+  });
+});
+
+describe("recheckEns", () => {
+  it("can't say a name moved when it couldn't be checked", async () => {
+    global.fetch = jest.fn().mockRejectedValue(new Error("down"));
+    expect(await recheckEns("name.eth", A)).toBe("unchecked");
   });
 });
