@@ -1,5 +1,5 @@
+import LptValue from "@components/LptValue";
 import { Box, Card, Flex, Heading, Text } from "@livepeer/design-system";
-import { formatLPT } from "@utils/numberFormatters";
 import { formatAddress } from "@utils/web3";
 import { UnbondingLock } from "apollo";
 import { useMemo } from "react";
@@ -36,6 +36,8 @@ const Index = ({ delegator, transcoders, currentRound, isMyAccount }) => {
             Pending Transactions
           </Heading>
           {pendingStakeTransactions.map((lock) => {
+            const roundsLeft =
+              +lock.withdrawRound - parseInt(currentRound.id, 10);
             const newActiveSetOrder = simulateNewActiveSetOrder({
               action: "delegate",
               transcoders: JSON.parse(JSON.stringify(transcoders)),
@@ -74,9 +76,8 @@ const Index = ({ delegator, transcoders, currentRound, isMyAccount }) => {
                       Undelegating from {formatAddress(lock.delegate.id)}
                     </Box>
                     <Text variant="neutral" size="1">
-                      Tokens will be available for withdrawal in approximately{" "}
-                      {+lock.withdrawRound - parseInt(currentRound.id, 10)}{" "}
-                      days.
+                      Tokens will be available for withdrawal in {roundsLeft}{" "}
+                      {roundsLeft === 1 ? "round" : "rounds"}.
                     </Text>
                   </Box>
                   <Flex
@@ -136,7 +137,7 @@ const Index = ({ delegator, transcoders, currentRound, isMyAccount }) => {
                       }}
                     >
                       <Box as="span" css={{ fontFamily: "$monospace" }}>
-                        {formatLPT(lock.amount)}
+                        <LptValue value={lock.amount} />
                       </Box>
                     </Box>
                   </Flex>
@@ -249,7 +250,7 @@ const Index = ({ delegator, transcoders, currentRound, isMyAccount }) => {
                       }}
                     >
                       <Box as="span" css={{ fontFamily: "$monospace" }}>
-                        {formatLPT(lock.amount)}
+                        <LptValue value={lock.amount} />
                       </Box>
                     </Box>
                   </Flex>

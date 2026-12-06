@@ -1,0 +1,40 @@
+name: Label issue by Explorer version
+
+# Issue forms can't set labels from a dropdown answer, so read the
+# "Explorer version" field from the rendered body and label it here.
+
+on:
+  issues:
+    types: [opened, edited]
+
+permissions:
+  issues: write
+
+# Queue runs per issue; each reads the current body, so the latest edit wins.
+concurrency:
+  group: issue-version-label-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const params = { ...context.repo, issue_number: context.issue.number };
+            const { data: issue } = await github.rest.issues.get(params);
+
+            const match = issue.body?.match(/### Explorer version\s+(v[12])\b/);
+            if (!match) return;
+
+            const add = match[1];
+            const drop = add === 'v1' ? 'v2' : 'v1';
+            const labels = issue.labels.map((l) => (typeof l === 'string' ? l : l.name));
+
+            if (!labels.includes(add)) {
+              await github.rest.issues.addLabels({ ...params, labels: [add] });
+            }
+            if (labels.includes(drop)) {
+              await github.rest.issues.removeLabel({ ...params, name: drop });
+            }

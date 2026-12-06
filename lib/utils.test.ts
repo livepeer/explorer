@@ -22,6 +22,10 @@ describe("avg", () => {
     expect(avg({ a: { value: 1 } }, null)).toBe(0);
   });
 
+  it("returns 0 for an empty object", () => {
+    expect(avg({}, "value")).toBe(0);
+  });
+
   it("calculates average of a key across object values", () => {
     const obj = {
       a: { value: 2 },
@@ -69,6 +73,17 @@ describe("getDelegatorStatus", () => {
     });
     const currentRound = makeRound("100");
     expect(getDelegatorStatus(delegator, currentRound)).toBe("Pending");
+  });
+
+  it("prioritizes pending activation over existing withdrawal locks until the start round", () => {
+    const delegator = makeDelegator({
+      bondedAmount: "3",
+      startRound: "4376",
+      unbondingLocks: [{ withdrawRound: "4382" }],
+    });
+
+    expect(getDelegatorStatus(delegator, makeRound("4375"))).toBe("Pending");
+    expect(getDelegatorStatus(delegator, makeRound("4376"))).toBe("Unbonding");
   });
 
   it("returns Bonded when startRound <= currentRound.id and > 0", () => {

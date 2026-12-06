@@ -589,9 +589,8 @@ const UnbondingTransactionContent = ({ tx }: { tx: TransactionStatus }) => {
               </Box>
             )}
             <Box css={{ marginTop: "$2", fontSize: "$2" }}>
-              The unbonding period is {unbondingPeriod?.toString()} rounds
-              (currently ~{unbondingPeriod?.toString()} days) after which you
-              may withdraw the undelegated LPT into your wallet.
+              The unbonding period is {unbondingPeriod?.toString()} rounds,
+              after which you may withdraw the undelegated LPT into your wallet.
             </Box>
           </Box>
         </Box>

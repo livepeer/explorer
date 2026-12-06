@@ -3,8 +3,6 @@ import {
   AvailablePipelines,
   Pipeline,
 } from "@lib/api/types/get-available-pipelines";
-import { GetChangefeed } from "@lib/api/types/get-changefeed";
-import { HomeChartData } from "@lib/api/types/get-chart-data";
 import { ContractInfo } from "@lib/api/types/get-contract-info";
 import { CurrentRoundInfo } from "@lib/api/types/get-current-round";
 import { EnsIdentity } from "@lib/api/types/get-ens";
@@ -58,20 +56,8 @@ export const useAllEnsData = (): EnsIdentity[] => {
   return data ?? [];
 };
 
-export const useChartData = () => {
-  const { data } = useSWR<HomeChartData>(`/usage`);
-
-  return data ?? null;
-};
-
 export const useProtocolDayData = () => {
   const { data } = useSWR<ProtocolDayData>(`/protocol-day-data`);
-
-  return data ?? null;
-};
-
-export const useChangefeedData = () => {
-  const { data } = useSWR<GetChangefeed>(`/changefeed`);
 
   return data ?? null;
 };
