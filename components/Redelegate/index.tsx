@@ -42,8 +42,10 @@ const Index = ({
         gap: "$2",
         alignItems: "center",
         flexDirection: "row-reverse",
+        width: "100%",
         "@bp2": {
           flexDirection: "row",
+          width: "auto",
         },
       }}
     >
@@ -68,7 +70,9 @@ const Index = ({
       )}
       <Button
         css={{
+          flex: 1,
           "@bp2": {
+            flex: "none",
             marginRight: "$3",
           },
         }}

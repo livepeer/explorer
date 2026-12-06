@@ -115,22 +115,20 @@ const Index = ({ delegator, transcoders, currentRound, isMyAccount }) => {
                         ) : (
                           <RedelegateFromUndelegated
                             unbondingLockId={lock.unbondingLockId}
-                            delegate={lock.delegate}
+                            delegate={lock.delegate.id}
                             newPosPrev={newPosPrev}
                             newPosNext={newPosNext}
-                            delegator={delegator}
-                            currentRound={currentRound}
                           />
                         )}
                       </Flex>
                     )}
                     <Box
                       css={{
-                        alignSelf: "flex-start",
+                        alignSelf: "flex-end",
                         fontWeight: 700,
                         marginTop: "$1",
                         "@bp2": {
-                          alignSelf: "center",
+                          alignSelf: "auto",
                           fontWeight: 400,
                           marginTop: 0,
                           order: -1,
@@ -229,11 +227,9 @@ const Index = ({ delegator, transcoders, currentRound, isMyAccount }) => {
                         ) : (
                           <RedelegateFromUndelegated
                             unbondingLockId={lock.unbondingLockId}
-                            delegate={lock.delegate}
+                            delegate={lock.delegate.id}
                             newPosPrev={newPosPrev}
                             newPosNext={newPosNext}
-                            delegator={delegator}
-                            currentRound={currentRound}
                           />
                         )}
                         <WithdrawStake unbondingLockId={lock.unbondingLockId} />
@@ -241,11 +237,11 @@ const Index = ({ delegator, transcoders, currentRound, isMyAccount }) => {
                     )}
                     <Box
                       css={{
-                        alignSelf: "flex-start",
+                        alignSelf: "flex-end",
                         fontWeight: 700,
                         marginTop: "$1",
                         "@bp2": {
-                          alignSelf: "flex-end",
+                          alignSelf: "auto",
                           fontWeight: 400,
                           marginTop: 0,
                           order: -1,

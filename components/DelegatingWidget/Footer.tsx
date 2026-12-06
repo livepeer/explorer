@@ -83,11 +83,12 @@ const Footer = ({
     () => getDelegatorStatus(delegator, currentRound),
     [currentRound, delegator]
   );
-  const delegationReviewAction = isTransferStake
-    ? "moveStake"
-    : action === "delegate"
-    ? "delegate"
-    : "undelegate";
+  const delegationReviewAction =
+    action === "delegate"
+      ? isTransferStake
+        ? "moveStake"
+        : "delegate"
+      : "undelegate";
 
   const { delegationWarning } = useDelegationReview({
     delegator,
@@ -211,7 +212,7 @@ const Footer = ({
             currDelegateNewPosNext: currDelegateNewPosNext,
           }}
         />
-        {delegationWarning && (isTransferStake || amount) && (
+        {delegationWarning && (isTransferStake || parseFloat(amount) > 0) && (
           <DelegationReview
             warning={delegationWarning}
             css={{ marginTop: "$3" }}
@@ -236,7 +237,7 @@ const Footer = ({
         sufficientStake,
         isMyTranscoder
       )}
-      {delegationWarning && amount && (
+      {delegationWarning && parseFloat(amount) > 0 && (
         <DelegationReview
           warning={delegationWarning}
           css={{ marginTop: "$3" }}

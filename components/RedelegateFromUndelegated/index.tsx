@@ -1,27 +1,11 @@
 import { bondingManager } from "@lib/api/abis/main/BondingManager";
-import { Button, Flex, IconButton } from "@livepeer/design-system";
-import { ExclamationTriangleIcon } from "@radix-ui/react-icons";
+import { Button } from "@livepeer/design-system";
 import { useAccountAddress } from "hooks";
 import { useBondingManagerAddress } from "hooks/useContracts";
-import { useDelegationReview } from "hooks/useDelegationReview";
 import { useHandleTransaction } from "hooks/useHandleTransaction";
 import { useSimulateContract, useWriteContract } from "wagmi";
 
-import { ExplorerTooltip } from "../ExplorerTooltip";
-
-const Index = ({
-  unbondingLockId,
-  delegate,
-  newPosPrev,
-  newPosNext,
-  delegator,
-  currentRound,
-}) => {
-  const { delegationWarning } = useDelegationReview({
-    delegator,
-    currentRound,
-    action: "redelegateFromUndelegated",
-  });
+const Index = ({ unbondingLockId, delegate, newPosPrev, newPosNext }) => {
   const accountAddress = useAccountAddress();
 
   const { data: bondingManagerAddress } = useBondingManagerAddress();
@@ -30,7 +14,7 @@ const Index = ({
     address: bondingManagerAddress,
     abi: bondingManager,
     functionName: "rebondFromUnbondedWithHint",
-    args: [delegate.id, unbondingLockId, newPosPrev, newPosNext],
+    args: [delegate, unbondingLockId, newPosPrev, newPosNext],
   });
   const { data, isPending, writeContract, error, isSuccess } =
     useWriteContract();
@@ -42,7 +26,7 @@ const Index = ({
     isPending,
     isSuccess,
     {
-      delegate: delegate.id,
+      delegate,
       unbondingLockId,
       newPosPrev,
       newPosNext,
@@ -54,20 +38,13 @@ const Index = ({
   }
 
   return (
-    <Flex
-      css={{
-        gap: "$2",
-        alignItems: "center",
-        flexDirection: "row-reverse",
-        "@bp2": {
-          flexDirection: "row",
-        },
-      }}
-    >
+    <>
       <Button
         css={{
+          marginRight: "$3",
+          width: "100%",
           "@bp2": {
-            marginRight: "$3",
+            width: "auto",
           },
         }}
         disabled={!config}
@@ -77,26 +54,7 @@ const Index = ({
       >
         Redelegate
       </Button>
-      {delegationWarning && (
-        <ExplorerTooltip content={delegationWarning} multiline>
-          <IconButton
-            type="button"
-            aria-label="View redelegation warning"
-            css={{
-              display: "inline-flex",
-              color: "$yellow11",
-              cursor: "help",
-              opacity: 1,
-              "&:hover": {
-                bc: "$neutral4",
-              },
-            }}
-          >
-            <ExclamationTriangleIcon width={18} height={18} />
-          </IconButton>
-        </ExplorerTooltip>
-      )}
-    </Flex>
+    </>
   );
 };
 

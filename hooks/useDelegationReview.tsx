@@ -11,7 +11,6 @@ type DelegationAction =
   | "undelegate"
   | "moveStake"
   | "redelegate"
-  | "redelegateFromUndelegated"
   | "withdrawFees";
 
 type DelegationReviewParams = {
@@ -35,14 +34,13 @@ export const getDelegationWarning = ({
 
   // Earnings are claimed against the current delegate before stake is moved.
   const orchestratorToCheck = delegator.delegate;
-  // New or fully unbonded stake starts earning next round. A claim that already
-  // covered this round also means another action cannot forfeit more earnings.
+  // Every action claims earnings through the current round first, so nothing
+  // more is at risk once a claim has covered this round. Bonding claims too,
+  // which also excludes stake that only starts earning next round.
   const hasStakeAtRisk =
-    action !== "redelegateFromUndelegated" &&
     Number(delegator.bondedAmount) > 0 &&
     orchestratorToCheck?.active &&
     startRound > 0 &&
-    startRound <= currentRoundNum &&
     lastClaimRound < currentRoundNum;
 
   if (!hasStakeAtRisk) {
@@ -65,16 +63,12 @@ export const getDelegationWarning = ({
       : action === "moveStake"
       ? "Moving stake to a different orchestrator"
       : "Performing this action";
-  const stakeDescription =
-    action === "redelegate"
-      ? "your entire existing stake"
-      : "your existing stake";
 
   if (orchestratorHasntCalledReward) {
-    return `${actionDescription} before your current orchestrator calls reward will forfeit this round's LPT rewards on ${stakeDescription}. You may also forfeit fees earned later this round.`;
+    return `${actionDescription} now will forfeit this round's LPT rewards on your existing stake if your current orchestrator calls reward later this round. You may also forfeit fees earned later this round.`;
   }
 
-  return `${actionDescription} may forfeit fees earned later this round on ${stakeDescription}.`;
+  return `${actionDescription} may forfeit fees earned later this round on your existing stake.`;
 };
 
 export const useDelegationReview = ({

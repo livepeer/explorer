@@ -73,7 +73,7 @@ describe("getDelegationWarning", () => {
 
   it("checks the source orchestrator's reward status when moving stake", () => {
     expect(review({ action: "moveStake" })).toBe(
-      "Moving stake to a different orchestrator before your current orchestrator calls reward will forfeit this round's LPT rewards on your existing stake. You may also forfeit fees earned later this round."
+      "Moving stake to a different orchestrator now will forfeit this round's LPT rewards on your existing stake if your current orchestrator calls reward later this round. You may also forfeit fees earned later this round."
     );
   });
 
@@ -90,34 +90,31 @@ describe("getDelegationWarning", () => {
     );
   });
 
-  it("explains that rebonding affects the entire existing stake", () => {
-    expect(review({ action: "redelegate" })).toContain(
-      "your entire existing stake"
-    );
-  });
-
-  it.each<ReviewParams["action"]>([
-    "delegate",
-    "redelegateFromUndelegated",
-    "withdrawFees",
-  ])("does not warn for fully unbonded stake during %s", (action) => {
-    expect(
-      review({
-        action,
-        delegator: makeDelegator({
-          bondedAmount: "0",
-          startRound: "0",
-          delegate: null,
-        }),
-      })
-    ).toBeNull();
-  });
+  it.each<ReviewParams["action"]>(["delegate", "withdrawFees"])(
+    "does not warn for fully unbonded stake during %s",
+    (action) => {
+      expect(
+        review({
+          action,
+          delegator: makeDelegator({
+            bondedAmount: "0",
+            startRound: "0",
+            delegate: null,
+          }),
+        })
+      ).toBeNull();
+    }
+  );
 
   it("does not warn about pending stake that starts earning next round", () => {
+    // Bonding in round 101 claims through 101 and starts earning in 102.
     expect(
       review({
         action: "delegate",
-        delegator: makeDelegator({ startRound: "102" }),
+        delegator: makeDelegator({
+          startRound: "102",
+          lastClaimRound: currentRound,
+        }),
       })
     ).toBeNull();
   });
