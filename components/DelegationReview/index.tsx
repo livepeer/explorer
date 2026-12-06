@@ -1,33 +1,54 @@
 import { Box, Flex, Text } from "@livepeer/design-system";
-import { ExclamationTriangleIcon } from "@radix-ui/react-icons";
+import { InfoCircledIcon } from "@radix-ui/react-icons";
+import type { DelegationNote } from "hooks/useDelegationReview";
+
+const TONES: Record<DelegationNote["tone"], object> = {
+  neutral: {
+    color: "$neutral11",
+    backgroundColor: "$neutral3",
+    boxShadow: "$colors$neutral5 0px 0px 0px 1px inset",
+  },
+  warning: {
+    color: "$yellow11",
+    backgroundColor: "$yellow3",
+    boxShadow: "$colors$yellow6 0px 0px 0px 1px inset",
+  },
+};
 
 const DelegationReview = ({
-  warning,
+  note,
   css,
 }: {
-  warning?: string | null;
+  note?: DelegationNote | null;
   css?: object;
 }) => {
-  if (!warning) return null;
+  if (!note) return null;
 
   return (
-    <Box css={{ marginBottom: "$3", ...css }}>
-      <Flex
-        css={{
-          alignItems: "center",
-          gap: "$2",
-          color: "$yellow11",
-          backgroundColor: "$yellow3",
-          border: "1px solid $yellow7",
-          borderRadius: "$2",
-          padding: "$2",
-          fontSize: "$2",
-        }}
+    <Flex
+      css={{
+        alignItems: "flex-start",
+        gap: "$2",
+        borderRadius: "$2",
+        paddingTop: "$2",
+        paddingBottom: "$2",
+        paddingLeft: "$3",
+        paddingRight: "$3",
+        fontSize: "$2",
+        lineHeight: 1.5,
+        ...TONES[note.tone],
+        ...css,
+      }}
+    >
+      <Box css={{ display: "flex", flexShrink: 0, marginTop: 3 }}>
+        <InfoCircledIcon aria-hidden />
+      </Box>
+      <Text
+        css={{ color: "inherit", fontSize: "inherit", lineHeight: "inherit" }}
       >
-        <ExclamationTriangleIcon width={28} height={28} />
-        <Text css={{ color: "inherit", fontSize: "inherit" }}>{warning}</Text>
-      </Flex>
-    </Box>
+        {note.message}
+      </Text>
+    </Flex>
   );
 };
 

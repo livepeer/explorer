@@ -54,7 +54,7 @@ const Index = ({ delegator, transcoders, protocol, currentRound }: Props) => {
 
   const pendingFeesAndStake = usePendingFeesAndStakeData(delegator?.id);
 
-  const { delegationWarning } = useDelegationReview({
+  const withdrawFeesNote = useDelegationReview({
     delegator,
     currentRound,
     action: "withdrawFees",
@@ -415,12 +415,10 @@ const Index = ({ delegator, transcoders, protocol, currentRound }: Props) => {
                   >
                     Withdraw Pending Fees
                   </Button>
-                  {delegationWarning && (
-                    <DelegationReview
-                      warning={delegationWarning}
-                      css={{ marginTop: "$3" }}
-                    />
-                  )}
+                  <DelegationReview
+                    note={withdrawFeesNote}
+                    css={{ marginTop: "$3" }}
+                  />
                 </>
               )}
             </Box>

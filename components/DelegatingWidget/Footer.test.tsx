@@ -32,7 +32,7 @@ jest.mock("hooks", () => ({
   useExpectedChainId: () => 1,
   useAccountBalanceData: () => null,
   usePendingFeesAndStakeData: () => ({ pendingStake: "10000000000000000000" }),
-  useDelegationReview: () => ({ delegationWarning: null }),
+  useDelegationReview: () => null,
 }));
 jest.mock("lib/chains", () => ({ CHAIN_INFO: { 1: { label: "Test chain" } } }));
 jest.mock("hooks/useContracts", () => ({

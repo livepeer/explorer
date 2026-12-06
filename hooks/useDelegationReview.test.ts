@@ -1,9 +1,16 @@
+import { CurrentRoundInfo } from "@lib/api/types/get-current-round";
+import { AVERAGE_L1_BLOCK_TIME } from "@lib/chains";
 import { TranscoderStatus } from "apollo";
 
-import { getDelegationWarning } from "./useDelegationReview";
+import {
+  DelegationAction,
+  getDelegationNote,
+  getEarningsAtRisk,
+  getRoundSecondsLeft,
+} from "./useDelegationReview";
 
-type ReviewParams = Parameters<typeof getDelegationWarning>[0];
-type Delegator = NonNullable<ReviewParams["delegator"]>;
+type Params = Parameters<typeof getEarningsAtRisk>[0];
+type Delegator = NonNullable<Params["delegator"]>;
 
 const currentRound = { __typename: "Round" as const, id: "101" };
 const currentDelegate: NonNullable<Delegator["delegate"]> = {
@@ -31,86 +38,66 @@ const makeDelegator = (overrides: Partial<Delegator> = {}): Delegator => ({
   ...overrides,
 });
 
-const review = (overrides: Partial<ReviewParams> = {}) =>
-  getDelegationWarning({
+const atRisk = (overrides: Partial<Params> = {}) =>
+  getEarningsAtRisk({
     delegator: makeDelegator(),
     currentRound,
-    action: "withdrawFees",
     ...overrides,
   });
 
-describe("getDelegationWarning", () => {
-  it.each<ReviewParams["action"]>([
-    "delegate",
-    "undelegate",
-    "moveStake",
-    "redelegate",
-    "withdrawFees",
-  ])("warns about rewards and later fees before reward for %s", (action) => {
-    const warning = review({ action });
-
-    expect(warning).toContain("this round's LPT rewards");
-    expect(warning).toContain("fees earned later this round");
+describe("getEarningsAtRisk", () => {
+  it("puts this round's rewards at risk before the orchestrator calls reward", () => {
+    expect(atRisk()).toBe("rewards");
   });
 
-  it.each<ReviewParams["action"]>([
-    "delegate",
-    "undelegate",
-    "moveStake",
-    "redelegate",
-    "withdrawFees",
-  ])("still warns about later fees after reward for %s", (action) => {
-    const warning = review({
-      action,
-      delegator: makeDelegator({
-        delegate: { ...currentDelegate, lastRewardRound: currentRound },
-      }),
-    });
-
-    expect(warning).toContain("fees earned later this round");
-    expect(warning).not.toContain("LPT rewards");
-  });
-
-  it("checks the source orchestrator's reward status when moving stake", () => {
-    expect(review({ action: "moveStake" })).toBe(
-      "Moving stake to a different orchestrator now will forfeit this round's LPT rewards on your existing stake if your current orchestrator calls reward later this round. You may also forfeit fees earned later this round."
-    );
-  });
-
-  it("does not warn about rewards when the source has already rewarded", () => {
+  it("puts only later fees at risk once the orchestrator has called reward", () => {
     expect(
-      review({
-        action: "moveStake",
+      atRisk({
         delegator: makeDelegator({
           delegate: { ...currentDelegate, lastRewardRound: currentRound },
         }),
       })
-    ).toBe(
-      "Moving stake to a different orchestrator may forfeit fees earned later this round on your existing stake."
+    ).toBe("fees");
+  });
+
+  it("treats a missing lastRewardRound as not yet rewarded", () => {
+    expect(
+      atRisk({
+        delegator: makeDelegator({
+          delegate: { ...currentDelegate, lastRewardRound: null },
+        }),
+      })
+    ).toBe("rewards");
+  });
+
+  it("handles a delegator with no prior earnings claim", () => {
+    expect(atRisk({ delegator: makeDelegator({ lastClaimRound: null }) })).toBe(
+      "rewards"
     );
   });
 
-  it.each<ReviewParams["action"]>(["delegate", "withdrawFees"])(
-    "does not warn for fully unbonded stake during %s",
-    (action) => {
-      expect(
-        review({
-          action,
-          delegator: makeDelegator({
-            bondedAmount: "0",
-            startRound: "0",
-            delegate: null,
-          }),
-        })
-      ).toBeNull();
-    }
-  );
-
-  it("does not warn about pending stake that starts earning next round", () => {
-    // Bonding in round 101 claims through 101 and starts earning in 102.
+  it("is null for fully unbonded stake", () => {
     expect(
-      review({
-        action: "delegate",
+      atRisk({
+        delegator: makeDelegator({
+          bondedAmount: "0",
+          startRound: "0",
+          delegate: null,
+        }),
+      })
+    ).toBeNull();
+  });
+
+  it("is null once earnings have been collected this round", () => {
+    expect(
+      atRisk({ delegator: makeDelegator({ lastClaimRound: currentRound }) })
+    ).toBeNull();
+  });
+
+  it("is null for pending stake that starts earning next round", () => {
+    // Bonding in round 101 collects through 101 and starts earning in 102.
+    expect(
+      atRisk({
         delegator: makeDelegator({
           startRound: "102",
           lastClaimRound: currentRound,
@@ -119,23 +106,15 @@ describe("getDelegationWarning", () => {
     ).toBeNull();
   });
 
-  it("warns once pending stake starts earning in the current round", () => {
-    expect(
-      review({ delegator: makeDelegator({ startRound: "101" }) })
-    ).toContain("LPT rewards");
+  it("applies once pending stake starts earning in the current round", () => {
+    expect(atRisk({ delegator: makeDelegator({ startRound: "101" }) })).toBe(
+      "rewards"
+    );
   });
 
-  it("does not warn when earnings have already been claimed this round", () => {
+  it("is null for an inactive orchestrator, which can't earn", () => {
     expect(
-      review({
-        delegator: makeDelegator({ lastClaimRound: currentRound }),
-      })
-    ).toBeNull();
-  });
-
-  it("does not warn for an inactive orchestrator", () => {
-    expect(
-      review({
+      atRisk({
         delegator: makeDelegator({
           delegate: { ...currentDelegate, active: false },
         }),
@@ -143,27 +122,125 @@ describe("getDelegationWarning", () => {
     ).toBeNull();
   });
 
-  it("treats a missing lastRewardRound as not yet rewarded", () => {
+  it("is null before delegator data has loaded", () => {
+    expect(atRisk({ delegator: null })).toBeNull();
+  });
+
+  it("is null before the current round has loaded", () => {
+    expect(atRisk({ currentRound: null })).toBeNull();
+  });
+});
+
+describe("getDelegationNote", () => {
+  it("warns about rewards, naming the orchestrator", () => {
     expect(
-      review({
-        delegator: makeDelegator({
-          delegate: { ...currentDelegate, lastRewardRound: null },
-        }),
+      getDelegationNote({
+        atRisk: "rewards",
+        action: "redelegate",
+        orchestrator: "novignis.eth",
+        secondsLeft: 11 * 3600,
       })
-    ).toContain("LPT rewards");
+    ).toEqual({
+      tone: "warning",
+      message:
+        "Redelegating collects your earnings, which happens once per round, and novignis.eth hasn't called reward yet. You'd miss this round's rewards and later fees. Wait until it has to keep the rewards.",
+    });
   });
 
-  it("handles a delegator with no prior earnings claim", () => {
+  it("notes later fees with the time left and when to act instead", () => {
     expect(
-      review({ delegator: makeDelegator({ lastClaimRound: null }) })
-    ).toContain("LPT rewards");
+      getDelegationNote({
+        atRisk: "fees",
+        action: "redelegate",
+        orchestrator: "novignis.eth",
+        secondsLeft: 11 * 3600 + 600,
+      })
+    ).toEqual({
+      tone: "neutral",
+      message:
+        "Redelegating collects your earnings, which happens once per round. Fees that come in before the next round (in about 11h) won't count, so redelegate closer to then to miss less.",
+    });
   });
 
-  it("does not warn before delegator data has loaded", () => {
-    expect(review({ delegator: undefined })).toBeNull();
+  it("drops the advice with less than an hour left", () => {
+    expect(
+      getDelegationNote({
+        atRisk: "fees",
+        action: "withdrawFees",
+        orchestrator: "novignis.eth",
+        secondsLeft: 25 * 60,
+      })?.message
+    ).toBe(
+      "Withdrawing collects your earnings, which happens once per round. Fees that come in before the next round (in about 25m) won't count."
+    );
   });
 
-  it("does not warn before the current round has loaded", () => {
-    expect(review({ currentRound: undefined })).toBeNull();
+  it.each([null, 30])(
+    "drops the time when it's unknown or under a minute (%s)",
+    (secondsLeft) => {
+      expect(
+        getDelegationNote({
+          atRisk: "fees",
+          action: "undelegate",
+          orchestrator: "novignis.eth",
+          secondsLeft,
+        })?.message
+      ).toBe(
+        "Undelegating collects your earnings, which happens once per round. Fees that come in before the next round won't count."
+      );
+    }
+  );
+
+  it.each<[DelegationAction, string, string]>([
+    ["delegate", "Delegating", "delegate"],
+    ["moveStake", "Switching", "switch"],
+    ["undelegate", "Undelegating", "undelegate"],
+    ["redelegate", "Redelegating", "redelegate"],
+    ["withdrawFees", "Withdrawing", "withdraw"],
+  ])("names the %s action", (action, doing, verb) => {
+    const message = getDelegationNote({
+      atRisk: "fees",
+      action,
+      orchestrator: "novignis.eth",
+      secondsLeft: 2 * 3600,
+    })?.message;
+
+    expect(message).toMatch(new RegExp(`^${doing} collects your earnings`));
+    expect(message).toContain(`so ${verb} closer to then`);
+  });
+
+  it("is null when nothing is at risk", () => {
+    expect(
+      getDelegationNote({
+        atRisk: null,
+        action: "delegate",
+        orchestrator: "novignis.eth",
+      })
+    ).toBeNull();
+  });
+});
+
+describe("getRoundSecondsLeft", () => {
+  const round: CurrentRoundInfo = {
+    id: 101,
+    startBlock: 1000,
+    initialized: true,
+    locked: false,
+    roundLength: 100,
+    currentL1Block: 1040,
+    currentL2Block: 5000,
+  };
+
+  it("estimates the time left from the blocks remaining", () => {
+    expect(getRoundSecondsLeft(round)).toBe(60 * AVERAGE_L1_BLOCK_TIME);
+  });
+
+  it("is zero once the round runs past its length", () => {
+    expect(getRoundSecondsLeft({ ...round, currentL1Block: 1200 })).toBe(0);
+  });
+
+  it("is null before the round data loads or is initialized", () => {
+    expect(getRoundSecondsLeft(null)).toBeNull();
+    expect(getRoundSecondsLeft({ ...round, initialized: false })).toBeNull();
   });
 });

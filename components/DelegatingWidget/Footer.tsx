@@ -90,7 +90,7 @@ const Footer = ({
         : "delegate"
       : "undelegate";
 
-  const { delegationWarning } = useDelegationReview({
+  const delegationNote = useDelegationReview({
     delegator,
     currentRound,
     action: delegationReviewAction,
@@ -205,11 +205,8 @@ const Footer = ({
             currDelegateNewPosNext: currDelegateNewPosNext,
           }}
         />
-        {delegationWarning && (isTransferStake || parseFloat(amount) > 0) && (
-          <DelegationReview
-            warning={delegationWarning}
-            css={{ marginTop: "$3" }}
-          />
+        {(isTransferStake || parseFloat(amount) > 0) && (
+          <DelegationReview note={delegationNote} css={{ marginTop: "$3" }} />
         )}
       </Box>
     );
@@ -231,11 +228,8 @@ const Footer = ({
         sufficientStake,
         isMyTranscoder
       )}
-      {delegationWarning && parseFloat(amount) > 0 && (
-        <DelegationReview
-          warning={delegationWarning}
-          css={{ marginTop: "$3" }}
-        />
+      {parseFloat(amount) > 0 && (
+        <DelegationReview note={delegationNote} css={{ marginTop: "$3" }} />
       )}
     </Box>
   );
