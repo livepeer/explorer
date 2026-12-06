@@ -1,5 +1,5 @@
 import { PollExtended } from "@lib/api/polls";
-import { fromWei } from "@utils/web3";
+import { checkAddressEquality, fromWei } from "@utils/web3";
 import { AccountQuery, PollChoice } from "apollo";
 
 export type VotingResponse = {
@@ -31,14 +31,17 @@ export function getVotingPower(
   vote: VotingResponse["vote"],
   pendingStake?: string
 ) {
+  const delegate = myAccount?.delegator?.delegate;
+
   // if account is a delegate its voting power is its total stake minus its delegators' vote stake (nonVoteStake)
-  if (accountAddress === myAccount?.delegator?.delegate?.id) {
+  // The wallet address is checksummed and the subgraph id is lowercase, so the
+  // two are compared case-insensitively.
+  if (delegate && checkAddressEquality(accountAddress, delegate.id)) {
     if (vote?.voteStake) {
       return +vote.voteStake - +vote?.nonVoteStake;
     }
     return (
-      +myAccount?.delegator?.delegate?.totalStake -
-      (vote?.nonVoteStake ? +vote?.nonVoteStake : 0)
+      +delegate.totalStake - (vote?.nonVoteStake ? +vote?.nonVoteStake : 0)
     );
   }
 
