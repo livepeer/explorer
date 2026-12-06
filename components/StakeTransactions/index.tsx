@@ -2,10 +2,12 @@ import LptValue from "@components/LptValue";
 import { Box, Card, Flex, Heading, Text } from "@livepeer/design-system";
 import { formatAddress } from "@utils/web3";
 import { UnbondingLock } from "apollo";
+import { useDelegationReview } from "hooks";
 import { useMemo } from "react";
 import { parseEther } from "viem";
 
 import { getHint, simulateNewActiveSetOrder } from "../../lib/utils";
+import DelegationReview from "../DelegationReview";
 import Redelegate from "../Redelegate";
 import RedelegateFromUndelegated from "../RedelegateFromUndelegated";
 import WithdrawStake from "../WithdrawStake";
@@ -28,6 +30,17 @@ const Index = ({ delegator, transcoders, currentRound, isMyAccount }) => {
     );
   }, [delegator.unbondingLocks, currentRound.id]);
 
+  const redelegateNote = useDelegationReview({
+    delegator,
+    currentRound,
+    action: "redelegate",
+  });
+  // One note for every Redelegate button below, under the first heading.
+  const showRedelegateNote = isMyAccount && isBonded;
+  const redelegateNoteEl = showRedelegateNote && (
+    <DelegationReview note={redelegateNote} css={{ marginBottom: "$3" }} />
+  );
+
   return (
     <Box css={{ marginTop: "$6" }}>
       {!!pendingStakeTransactions.length && (
@@ -35,6 +48,7 @@ const Index = ({ delegator, transcoders, currentRound, isMyAccount }) => {
           <Heading size="1" css={{ marginBottom: "$4" }}>
             Pending Transactions
           </Heading>
+          {redelegateNoteEl}
           {pendingStakeTransactions.map((lock) => {
             const roundsLeft =
               +lock.withdrawRound - parseInt(currentRound.id, 10);
@@ -150,6 +164,7 @@ const Index = ({ delegator, transcoders, currentRound, isMyAccount }) => {
           <Heading size="1" css={{ mb: "$4" }}>
             Available for Withdrawal
           </Heading>
+          {!pendingStakeTransactions.length && redelegateNoteEl}
           {completedStakeTransactions.map((lock) => {
             const newActiveSetOrder = simulateNewActiveSetOrder({
               action: "delegate",
