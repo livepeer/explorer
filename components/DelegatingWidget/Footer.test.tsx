@@ -159,6 +159,23 @@ it("trusts the chain over a subgraph that still reports pending", () => {
   expect(writeContract).toHaveBeenCalled();
 });
 
+it("keys the on-chain status by round so a new round reads it again", () => {
+  const props = propsFor("1");
+  const roundProps = (id: string): Props => ({
+    ...props,
+    data: {
+      ...props.data,
+      currentRound: { id } as Props["data"]["currentRound"],
+    },
+  });
+  const { rerender } = render(<Footer {...roundProps("4375")} />);
+  const read = () => (useReadContract as jest.Mock).mock.calls.at(-1)![0];
+  expect(read().scopeKey).toBe("4375");
+
+  rerender(<Footer {...roundProps("4376")} />);
+  expect(read().scopeKey).toBe("4376");
+});
+
 it("only reads the on-chain status on the undelegate tab", () => {
   const props = propsFor("1");
   render(<Footer {...props} data={{ ...props.data, action: "delegate" }} />);

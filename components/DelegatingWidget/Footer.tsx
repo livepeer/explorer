@@ -103,7 +103,8 @@ const Footer = ({
   });
   // Moving stake makes the delegator pending until the next round, but the
   // subgraph can lag the new startRound, so ask the chain. Reading only on the
-  // undelegate tab refetches it each time the tab opens.
+  // undelegate tab refetches it each time the tab opens, and keying it by round
+  // reads it again when the round changes, which is when pending ends.
   const { data: bondingManagerAddress } = useBondingManagerAddress();
   const { data: onChainStatus } = useReadContract({
     query: {
@@ -115,6 +116,7 @@ const Footer = ({
     abi: bondingManager,
     functionName: "delegatorStatus",
     args: [accountAddress ?? "0x"],
+    scopeKey: currentRound?.id,
   });
   const isPending =
     onChainStatus === undefined
