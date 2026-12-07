@@ -746,7 +746,9 @@ export async function fetchOrchestrators(
   // Fee history from the start of the round the cutoff falls in: that
   // round's fees after the cutoff are in the 90-day volume, so its share
   // has to weigh in too.
-  const historySince = since - protocol.roundSeconds;
+  // Whole seconds: roundSeconds is measured, so usually fractional, and
+  // the queries take an Int.
+  const historySince = Math.floor(since - protocol.roundSeconds);
   const { transcoders } = await querySubgraph<{ transcoders: RawTranscoder[] }>(
     ORCHESTRATORS,
     {
