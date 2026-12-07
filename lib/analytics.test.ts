@@ -1,5 +1,6 @@
 /** @jest-environment jsdom */
 import { track } from "@vercel/analytics";
+import { createPublicClient } from "viem";
 import type { Config } from "wagmi";
 import { getPublicClient } from "wagmi/actions";
 
@@ -26,6 +27,9 @@ import {
 
 jest.mock("@vercel/analytics", () => ({ track: jest.fn() }));
 jest.mock("wagmi/actions", () => ({ getPublicClient: jest.fn() }));
+// viem needs TextEncoder, which jsdom doesn't have. The receipt wait's own
+// client is tested for real in analytics.receipt.test.ts.
+jest.mock("viem", () => ({ createPublicClient: jest.fn(), custom: jest.fn() }));
 
 describe("redactUrl", () => {
   const url = (u: string) =>
@@ -105,8 +109,11 @@ describe("trackTransaction", () => {
   const hash = `0x${"ab".repeat(32)}` as const;
   const calls = () => jest.mocked(track).mock.calls;
   // How the receipt arrives: a status, or replaced in the wallet first.
-  const receipt = (status: "success" | "reverted", replaced?: string) =>
-    jest.mocked(getPublicClient).mockReturnValue({
+  const receipt = (status: "success" | "reverted", replaced?: string) => {
+    jest
+      .mocked(getPublicClient)
+      .mockReturnValue({} as ReturnType<typeof getPublicClient>);
+    jest.mocked(createPublicClient).mockReturnValue({
       waitForTransactionReceipt: async ({
         onReplaced,
       }: {
@@ -115,7 +122,8 @@ describe("trackTransaction", () => {
         if (replaced) onReplaced({ reason: replaced });
         return { status };
       },
-    } as unknown as ReturnType<typeof getPublicClient>);
+    } as unknown as ReturnType<typeof createPublicClient>);
+  };
   const settle = () => new Promise((r) => setTimeout(r, 0));
 
   it("tracks a delegation from sent to confirmed, with the funnel", async () => {

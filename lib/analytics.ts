@@ -1,4 +1,5 @@
 import { type BeforeSend, track } from "@vercel/analytics";
+import { createPublicClient, custom } from "viem";
 import type { Config } from "wagmi";
 import { getPublicClient } from "wagmi/actions";
 
@@ -319,8 +320,18 @@ export function trackTransaction(
   });
   if (funnel) trackEvent(funnel.submitted);
 
-  const client = getPublicClient(config, { chainId });
-  if (!client) return;
+  const app = getPublicClient(config, { chainId });
+  if (!app) return;
+  // A client of its own, on the app's connection. viem shares one receipt
+  // watcher per client and hash, and its first waiter unsubscribes only
+  // itself: sharing the app's would leave the app's own wait behind, so a
+  // later wait for the same hash (a query's retry) would never settle.
+  const client = createPublicClient({
+    chain: app.chain,
+    pollingInterval: app.pollingInterval,
+    // The app's transport retries already.
+    transport: custom({ request: app.request }, { retryCount: 0 }),
+  });
 
   // Replacing the transaction in the wallet with a cancel, or with an
   // unrelated transaction, means this one never happened: it failed as
