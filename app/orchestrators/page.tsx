@@ -421,7 +421,7 @@ function OrchestratorTable() {
                   </div>
                   <dl className="grid grid-cols-3 gap-3 pl-9">
                     {[
-                      ["Realised APR", <AprValue key="apr" o={o} />],
+                      ["Est. APR", <AprValue key="apr" o={o} />],
                       [
                         "Cut · Share",
                         <>
@@ -470,12 +470,12 @@ function OrchestratorTable() {
                   </th>
                   <SortHeader
                     className="px-1.5"
-                    label="Realised APR"
+                    label="Est. APR"
                     k="apr"
                     sort={sort}
                     dir={dir}
                     onSort={onSort}
-                    hint={`${TERMS.realisedApr} Hover a figure for the split.`}
+                    hint={`${TERMS.estApr} Hover a figure for the split.`}
                   />
                   <SortHeader
                     className="px-1.5"
