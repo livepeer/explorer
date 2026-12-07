@@ -1,27 +1,36 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   useAccount,
+  useConfig,
   useSwitchChain,
   useWaitForTransactionReceipt,
   useWriteContract,
   type UseWriteContractReturnType,
 } from "wagmi";
 
+import {
+  trackSafeProposal,
+  trackTransaction,
+  trackTransactionFailed,
+  type TxAction,
+} from "@/lib/analytics";
 import { L2_CHAIN } from "@/lib/config";
 import { useIsSafe } from "@/lib/hooks/safe";
-import { REVERTED, txErrorMessage } from "@/lib/tx";
+import { notSwitched, REVERTED, txErrorMessage } from "@/lib/tx";
 
 /**
  * One governance transaction on Arbitrum: switch the wallet there if it's
  * on another network, sign, then wait for the receipt. A Safe returns a
  * proposal's hash instead, with no receipt to wait for, so it ends at
- * `proposed` (see SafeProposed).
+ * `proposed` (see SafeProposed). `action` is what it sends, as counted
+ * (lib/analytics.ts).
  */
-export function useGovernanceTx() {
+export function useGovernanceTx(action: TxAction) {
   const isSafe = useIsSafe();
-  const { chainId } = useAccount();
+  const { chainId, connector } = useAccount();
+  const config = useConfig();
   const { switchChainAsync, isPending: switching } = useSwitchChain();
   const { writeContractAsync, isPending: writing } = useWriteContract();
   const signing = switching || writing;
@@ -36,6 +45,23 @@ export function useGovernanceTx() {
   // it did anything.
   const reverted = receipt.isSuccess && receipt.data?.status === "reverted";
 
+  // Counted once it's known whether this was a transaction or a Safe's
+  // proposal: a form can be sent before the Safe check is back.
+  const tracked = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!hash || isSafe === undefined || tracked.current === hash) return;
+    tracked.current = hash;
+    if (isSafe) trackSafeProposal(action);
+    else
+      trackTransaction(config, {
+        action,
+        hash,
+        chainId: L2_CHAIN.id,
+        connector: connector?.type,
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hash, isSafe]);
+
   const send = async (
     args: Parameters<UseWriteContractReturnType["writeContractAsync"]>[0]
   ) => {
@@ -43,13 +69,16 @@ export function useGovernanceTx() {
     try {
       // Otherwise wagmi refuses with a chain mismatch rather than ask.
       if (chainId !== L2_CHAIN.id) {
-        await switchChainAsync({ chainId: L2_CHAIN.id });
+        await switchChainAsync({ chainId: L2_CHAIN.id }).catch((e) => {
+          throw notSwitched(e);
+        });
       }
       const h = await writeContractAsync({ ...args, chainId: L2_CHAIN.id });
       setHash(h);
       return h;
     } catch (e) {
       setError(txErrorMessage(e));
+      trackTransactionFailed(action, e);
       return undefined;
     }
   };

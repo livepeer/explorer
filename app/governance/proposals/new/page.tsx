@@ -35,7 +35,7 @@ export default function NewProposalPage() {
   const governor = useControllerContract("LivepeerGovernor");
   const treasury = useControllerContract("Treasury");
   const token = useProtocolContract("LivepeerToken");
-  const tx = useGovernanceTx();
+  const tx = useGovernanceTx("propose");
 
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");

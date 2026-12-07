@@ -169,5 +169,12 @@ export function describeTxError(e: unknown): {
   return { reason, message };
 }
 
+/**
+ * A network switch that failed or was declined, as its own kind of stop:
+ * nothing was asked to be signed yet. Reads as the error itself did.
+ */
+export const notSwitched = (e: unknown) =>
+  new TxBlocked(describeTxError(e).message, "wrong_network");
+
 /** The line to show for a wallet or contract error. */
 export const txErrorMessage = (e: unknown) => describeTxError(e).message;

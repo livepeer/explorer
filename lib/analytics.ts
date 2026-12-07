@@ -2,15 +2,19 @@ import { type BeforeSend, track } from "@vercel/analytics";
 import type { Config } from "wagmi";
 import { getPublicClient } from "wagmi/actions";
 
-import { L2_CHAIN } from "@/lib/config";
+import { describeTxError, type TxFailure } from "@/lib/tx";
 
 /*
- * The delegation funnel from the instrumentation plan (livepeer/explorer#722).
- * Event names match the previous explorer's, so the two versions can be
- * compared event for event in Web Analytics, split by hostname.
+ * Two sets of events. The delegation funnel from the instrumentation plan
+ * (livepeer/explorer#722), whose names match the previous explorer's, so the
+ * two versions can be compared event for event in Web Analytics, split by
+ * hostname. And how every transaction the app sends ends, so a failure says
+ * what kind it was and not only that it happened.
  *
  * Nothing tracked identifies anyone: no addresses, ENS names, transaction
- * hashes or error text, in event properties or in URLs.
+ * hashes, amounts or error text, in event properties or in URLs. Every
+ * property is one of a short fixed list, and an event carries at most two
+ * (the Pro plan's limit).
  */
 
 export type FunnelEvent =
@@ -26,6 +30,45 @@ export type FunnelEvent =
   | "account_delegating_tab_viewed"
   | "redelegation_started"
   | "unbonding_or_exit_started";
+
+/** What the app sends: one name per kind of transaction. */
+export type TxAction =
+  // Staking. A first delegation, adding to one, and moving to another
+  // orchestrator are the same call, told apart by where the stake is.
+  | "delegate"
+  | "delegate_more"
+  | "switch"
+  | "approve"
+  | "undelegate"
+  | "redelegate"
+  | "withdraw_stake"
+  | "withdraw_fees"
+  | "transfer"
+  | "authorize"
+  | "claim_migrated"
+  // Governance
+  | "vote_poll"
+  | "vote_proposal"
+  | "create_poll"
+  | "propose"
+  | "queue_proposal"
+  | "execute_proposal"
+  // The LPT bridge
+  | "bridge_approve"
+  | "bridge_deposit"
+  | "bridge_withdraw"
+  | "bridge_claim"
+  | "bridge_retry"
+  // Stake and funds left on Ethereum (LIP-73)
+  | "migrate";
+
+export type TransactionEvent =
+  | "transaction_submitted"
+  | "transaction_confirmed"
+  | "transaction_failed"
+  | "safe_proposal_created";
+
+export type AnalyticsEvent = FunnelEvent | TransactionEvent;
 
 /** Query parameters holding what someone typed, sent only as "[query]". */
 const TYPED_PARAMS = /([?&]q=)[^&#]*/g;
@@ -61,7 +104,7 @@ function ensureQueue() {
 }
 
 export function trackEvent(
-  event: FunnelEvent,
+  event: AnalyticsEvent,
   properties?: Record<string, string>
 ) {
   if (typeof window === "undefined") return;
@@ -101,7 +144,7 @@ export function trackWalletConnected(path: string) {
   trackEvent("wallet_connected", { surface: connectSurface(path) });
 }
 
-type TransactionEvents = {
+export type TransactionEvents = {
   submitted: FunnelEvent;
   confirmed?: FunnelEvent;
   failed?: FunnelEvent;
@@ -121,25 +164,57 @@ export const UNBONDING_EVENTS: TransactionEvents = {
 };
 
 /**
+ * How a wallet is connected, from wagmi's connector type. RainbowKit's
+ * wallets reuse wagmi's connectors: Rabby, Rainbow, Brave and Trust as a
+ * browser extension are "injected", MetaMask's extension is "metaMask", and
+ * any of them from a phone is "walletConnect". Base Account (formerly
+ * Coinbase Smart Wallet) is Coinbase's.
+ */
+const WALLETS: Record<string, string> = {
+  injected: "browser",
+  metaMask: "browser",
+  walletConnect: "walletconnect",
+  baseAccount: "coinbase",
+  coinbaseWallet: "coinbase",
+  safe: "safe",
+};
+export const walletKind = (connectorType: string | undefined) =>
+  WALLETS[connectorType ?? ""] ?? "other";
+
+type Sent = {
+  action: TxAction;
+  hash: `0x${string}`;
+  /** The network it was sent on. */
+  chainId: number;
+  /** The connector that signed it: wagmi's `connector.type`. */
+  connector?: string;
+  /** The funnel events this also counts as. */
+  funnel?: TransactionEvents;
+};
+
+/**
  * Tracks a sent transaction: submitted right away, then confirmed or failed
  * once it's mined. The receipt is awaited outside React, so the result is
  * still tracked if the dialog is closed first. Only for transactions with an
- * on-chain hash, never Safe proposals.
+ * on-chain hash, never Safe proposals (see trackSafeProposal).
  */
 export function trackTransaction(
   config: Config,
-  events: TransactionEvents,
-  hash: `0x${string}`
+  { action, hash, chainId, connector, funnel }: Sent
 ) {
-  trackEvent(events.submitted);
+  trackEvent("transaction_submitted", {
+    action,
+    wallet: walletKind(connector),
+  });
+  if (funnel) trackEvent(funnel.submitted);
 
-  const { confirmed, failed } = events;
-  const client = getPublicClient(config, { chainId: L2_CHAIN.id });
-  if ((!confirmed && !failed) || !client) return;
+  const client = getPublicClient(config, { chainId });
+  if (!client) return;
 
   // Replacing the transaction in the wallet with a cancel, or with an
-  // unrelated transaction, means this one never happened, so neither outcome
-  // is tracked. Speeding it up is the same transaction and counts.
+  // unrelated transaction, means this one never happened: it failed as
+  // "replaced", and the funnel counts neither outcome. Speeding it up is the
+  // same transaction and counts.
   let abandoned = false;
   client
     .waitForTransactionReceipt({
@@ -150,11 +225,37 @@ export function trackTransaction(
       },
     })
     .then((receipt) => {
-      if (abandoned) return;
-      const event = receipt.status === "success" ? confirmed : failed;
+      if (abandoned) {
+        failed(action, "replaced");
+        return;
+      }
+      const ok = receipt.status === "success";
+      if (ok) trackEvent("transaction_confirmed", { action });
+      else failed(action, "reverted");
+      const event = ok ? funnel?.confirmed : funnel?.failed;
       if (event) trackEvent(event);
     })
     // A receipt we can't fetch, e.g. after an RPC error, says nothing about
     // whether the transaction succeeded.
     .catch(() => undefined);
+}
+
+/**
+ * A Safe returned a proposal instead of a transaction: nothing is on-chain
+ * until its owners sign and execute it, which happens in Safe{Wallet}, so
+ * there is no outcome to track from here.
+ */
+export function trackSafeProposal(action: TxAction) {
+  trackEvent("safe_proposal_created", { action });
+}
+
+const failed = (action: TxAction, reason: TxFailure) =>
+  trackEvent("transaction_failed", { action, reason });
+
+/**
+ * An attempt that didn't go through, from the press of the button on, with
+ * the error it ended in. Only the kind of failure is sent, never its text.
+ */
+export function trackTransactionFailed(action: TxAction, error: unknown) {
+  failed(action, describeTxError(error).reason);
 }

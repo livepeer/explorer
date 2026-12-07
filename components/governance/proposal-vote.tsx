@@ -147,6 +147,7 @@ export function ProposalVoteForm({ proposal }: { proposal: TreasuryProposal }) {
 
   return (
     <VoteForm
+      action="vote_proposal"
       withReason
       choices={[
         { value: 1, label: "For" },

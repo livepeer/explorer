@@ -9,6 +9,7 @@ import {
   useAccount,
   useBalance,
   useBytecode,
+  useConfig,
   usePublicClient,
   useSwitchChain,
   useWriteContract,
@@ -24,6 +25,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { trackTransaction, trackTransactionFailed } from "@/lib/analytics";
 import { retryableUrl } from "@/lib/bridge/config";
 import { useDepositStatus } from "@/lib/bridge/pending";
 import { isSafeProxy } from "@/lib/bridge/safe";
@@ -31,7 +33,7 @@ import { ARB_RETRYABLE_TX, arbRetryableTxAbi } from "@/lib/bridge/tickets";
 import type { TrackedDeposit } from "@/lib/bridge/types";
 import { L2_CHAIN, txUrl } from "@/lib/config";
 import { formatDate, formatLPT, fromWei } from "@/lib/format";
-import { txErrorMessage } from "@/lib/tx";
+import { notSwitched, txErrorMessage } from "@/lib/tx";
 
 import { useTxOutcome } from "./use-tx-outcome";
 
@@ -56,6 +58,7 @@ export function RetryFlow({
   const { openConnectModal } = useConnectModal();
   const { switchChainAsync, isPending: switching } = useSwitchChain();
   const queryClient = useQueryClient();
+  const config = useConfig();
   const l2 = usePublicClient({ chainId: L2_CHAIN.id });
   const [error, setError] = useState<string | null>(null);
   const ticket = d.ticket;
@@ -152,19 +155,30 @@ export function RetryFlow({
     try {
       // The retry happens on Arbitrum: the wallet moves there as part of
       // it, so the button only ever says Retry.
-      if (!onArbitrum) await switchChainAsync({ chainId: L2_CHAIN.id });
-      setHash(
-        await writeContractAsync({
-          account: address,
-          address: ARB_RETRYABLE_TX,
-          abi: arbRetryableTxAbi,
-          functionName: "redeem",
-          args: [ticket],
-          chainId: L2_CHAIN.id,
-        })
-      );
+      if (!onArbitrum) {
+        await switchChainAsync({ chainId: L2_CHAIN.id }).catch((e) => {
+          throw notSwitched(e);
+        });
+      }
+      // Never a Safe: the button waits for the check and refuses one.
+      const h = await writeContractAsync({
+        account: address,
+        address: ARB_RETRYABLE_TX,
+        abi: arbRetryableTxAbi,
+        functionName: "redeem",
+        args: [ticket],
+        chainId: L2_CHAIN.id,
+      });
+      setHash(h);
+      trackTransaction(config, {
+        action: "bridge_retry",
+        hash: h,
+        chainId: L2_CHAIN.id,
+        connector: connector?.type,
+      });
     } catch (e) {
       setError(txErrorMessage(e));
+      trackTransactionFailed("bridge_retry", e);
     } finally {
       submitting.current = false;
       setSubmitted(false);

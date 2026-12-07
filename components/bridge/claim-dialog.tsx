@@ -10,6 +10,7 @@ import {
   useAccount,
   useBalance,
   useBytecode,
+  useConfig,
   usePublicClient,
   useSendCalls,
   useSwitchChain,
@@ -27,6 +28,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { SafeProposed } from "@/components/wallet/safe-proposed";
+import {
+  trackSafeProposal,
+  trackTransaction,
+  trackTransactionFailed,
+} from "@/lib/analytics";
 import { checkClaim, fetchClaim } from "@/lib/bridge/claim";
 import {
   ARB_OUTBOX,
@@ -40,7 +46,7 @@ import { markClaimed } from "@/lib/bridge/withdrawals";
 import { L1_CHAIN, txUrl } from "@/lib/config";
 import { formatLPT, fromWei } from "@/lib/format";
 import { safeAppUrl } from "@/lib/hooks/safe";
-import { txErrorMessage } from "@/lib/tx";
+import { notSwitched, txErrorMessage } from "@/lib/tx";
 
 import { useTxOutcome } from "./use-tx-outcome";
 
@@ -64,6 +70,7 @@ export function ClaimFlow({
   const { openConnectModal } = useConnectModal();
   const { switchChainAsync, isPending: switching } = useSwitchChain();
   const queryClient = useQueryClient();
+  const config = useConfig();
   const l1 = usePublicClient({ chainId: L1_CHAIN.id });
   const [error, setError] = useState<string | null>(null);
 
@@ -188,10 +195,16 @@ export function ClaimFlow({
     try {
       // Claiming happens on Ethereum: the wallet moves there as part of
       // it, so the button only ever says Claim.
-      if (!onEthereum) await switchChainAsync({ chainId: L1_CHAIN.id });
+      if (!onEthereum) {
+        await switchChainAsync({ chainId: L1_CHAIN.id }).catch((e) => {
+          throw notSwitched(e);
+        });
+      }
+      // Reports its own failures.
       await send();
     } catch (e) {
       setError(txErrorMessage(e));
+      trackTransactionFailed("bridge_claim", e);
     } finally {
       submitting.current = false;
       setSubmitted(false);
@@ -218,6 +231,7 @@ export function ClaimFlow({
           ],
         });
         setProposal(id);
+        trackSafeProposal("bridge_claim");
         return;
       }
       const h = await writeContractAsync({
@@ -228,10 +242,21 @@ export function ClaimFlow({
         args: call,
         chainId: L1_CHAIN.id,
       });
-      if (isSafe) setProposal(h);
-      else setHash(h);
+      if (isSafe) {
+        setProposal(h);
+        trackSafeProposal("bridge_claim");
+      } else {
+        setHash(h);
+        trackTransaction(config, {
+          action: "bridge_claim",
+          hash: h,
+          chainId: L1_CHAIN.id,
+          connector: connector?.type,
+        });
+      }
     } catch (e) {
       setError(txErrorMessage(e));
+      trackTransactionFailed("bridge_claim", e);
     }
   };
 

@@ -40,6 +40,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input, Segmented } from "@/components/ui/misc";
+import { trackTransaction, trackTransactionFailed } from "@/lib/analytics";
 import { DISCORD_URL, L1_CHAIN, L2_CHAIN } from "@/lib/config";
 import {
   formatETH,
@@ -67,7 +68,7 @@ import {
   subscribeSentMigrations,
   typedDataForCli,
 } from "@/lib/migration/l1";
-import { TxBlocked, txErrorMessage } from "@/lib/tx";
+import { notSwitched, TxBlocked, txErrorMessage } from "@/lib/tx";
 
 /*
  * Moving what an address still has on Ethereum to Arbitrum: an
@@ -198,7 +199,7 @@ function MigrateFlow({
 }) {
   const account = target.account.toLowerCase() as Hex;
   const { kind } = target;
-  const { address, chainId, isConnected } = useAccount();
+  const { address, chainId, isConnected, connector } = useAccount();
   const connected = address?.toLowerCase();
   const isSelf = connected === account;
   const config = useConfig();
@@ -316,7 +317,9 @@ function MigrateFlow({
         );
       }
       if (chainId !== L1_CHAIN.id) {
-        await switchChainAsync({ chainId: L1_CHAIN.id });
+        await switchChainAsync({ chainId: L1_CHAIN.id }).catch((e) => {
+          throw notSwitched(e);
+        });
       }
       // Fresh figures, and Arbitrum's dry run of them, right before signing.
       const p = await planMigration(l1!, kind, account, lockIds);
@@ -330,14 +333,20 @@ function MigrateFlow({
           "wrong_account"
         );
       }
-      setHash(
-        await writeContractAsync({
-          ...migrationCall(p, account, signature, f),
-          account: from,
-        } as unknown as Parameters<typeof writeContractAsync>[0])
-      );
+      const h = await writeContractAsync({
+        ...migrationCall(p, account, signature, f),
+        account: from,
+      } as unknown as Parameters<typeof writeContractAsync>[0]);
+      setHash(h);
+      trackTransaction(config, {
+        action: "migrate",
+        hash: h,
+        chainId: L1_CHAIN.id,
+        connector: connector?.type,
+      });
     } catch (e) {
       setError(txErrorMessage(e));
+      trackTransactionFailed("migrate", e);
     } finally {
       running.current = false;
       setBusy(false);

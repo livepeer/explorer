@@ -37,6 +37,12 @@ import {
 } from "@/components/ui/dialog";
 import { SafeProposed } from "@/components/wallet/safe-proposed";
 import {
+  trackSafeProposal,
+  trackTransaction,
+  trackTransactionFailed,
+  type TxAction,
+} from "@/lib/analytics";
+import {
   L1_GATEWAY_ROUTER,
   L1_LPT,
   L1_LPT_GATEWAY,
@@ -68,7 +74,12 @@ import { LIVE_READ, refetchUntil } from "@/lib/hooks/live-read";
 import { usePrices } from "@/lib/hooks/queries";
 import { safeAppUrl } from "@/lib/hooks/safe";
 import { useAddresses } from "@/lib/hooks/watchlist";
-import { describeTxError, TxBlocked, txErrorMessage } from "@/lib/tx";
+import {
+  describeTxError,
+  notSwitched,
+  TxBlocked,
+  txErrorMessage,
+} from "@/lib/tx";
 
 import type { Direction } from "./context";
 import { useDestination } from "./destination";
@@ -85,6 +96,12 @@ const WITHDRAW_GAS = 250_000n;
 const WITHDRAWAL_DAYS = 7;
 
 const NETWORK = { toArbitrum: "Ethereum", toEthereum: "Arbitrum" } as const;
+
+/** The bridge transaction itself, as counted (lib/analytics.ts). */
+const BRIDGE_ACTION: Record<Direction, TxAction> = {
+  toArbitrum: "bridge_deposit",
+  toEthereum: "bridge_withdraw",
+};
 
 /**
  * Arbitrum's own bridge, preset for LPT in this direction: for contract
@@ -391,6 +408,14 @@ export function BridgeFlow({
   };
 
   /** Runs one press of the button at a time, start to finish. */
+  const tracked = (action: TxAction, hash: `0x${string}`, chainId: number) =>
+    trackTransaction(config, {
+      action,
+      hash,
+      chainId,
+      connector: connector?.type,
+    });
+
   const run = async (fn: () => Promise<void>) => {
     if (submittingRef.current) return;
     submittingRef.current = true;
@@ -416,30 +441,30 @@ export function BridgeFlow({
       });
       if (p.value > MAX_DEPOSIT_VALUE) throw new FeesTooHigh();
       checkSigner();
-      setSendTx(
-        await writeContractAsync({
-          account,
-          address: L1_GATEWAY_ROUTER,
-          abi: outboundTransferAbi,
-          functionName: "outboundTransfer",
-          args: [L1_LPT, f.to, f.amount, p.maxGas, p.gasPriceBid, p.data],
-          value: p.value,
-          chainId: L1_CHAIN.id,
-        })
-      );
+      const h = await writeContractAsync({
+        account,
+        address: L1_GATEWAY_ROUTER,
+        abi: outboundTransferAbi,
+        functionName: "outboundTransfer",
+        args: [L1_LPT, f.to, f.amount, p.maxGas, p.gasPriceBid, p.data],
+        value: p.value,
+        chainId: L1_CHAIN.id,
+      });
+      setSendTx(h);
+      tracked("bridge_deposit", h, L1_CHAIN.id);
     } else {
       checkSigner();
-      setSendTx(
-        await writeContractAsync({
-          account,
-          address: L2_GATEWAY_ROUTER,
-          abi: l2OutboundTransferAbi,
-          functionName: "outboundTransfer",
-          // The router takes the Ethereum token's address.
-          args: [L1_LPT, f.to, f.amount, "0x"],
-          chainId: L2_CHAIN.id,
-        })
-      );
+      const h = await writeContractAsync({
+        account,
+        address: L2_GATEWAY_ROUTER,
+        abi: l2OutboundTransferAbi,
+        functionName: "outboundTransfer",
+        // The router takes the Ethereum token's address.
+        args: [L1_LPT, f.to, f.amount, "0x"],
+        chainId: L2_CHAIN.id,
+      });
+      setSendTx(h);
+      tracked("bridge_withdraw", h, L2_CHAIN.id);
     }
   };
 
@@ -494,6 +519,7 @@ export function BridgeFlow({
         calls: needsApproval ? [approveCall, bridgeCall] : [bridgeCall],
       });
       setProposal({ id, kind: "bridge" });
+      trackSafeProposal(BRIDGE_ACTION[f.direction]);
       return;
     }
     const step: { to: `0x${string}`; data: Hex; value?: bigint } = needsApproval
@@ -507,6 +533,9 @@ export function BridgeFlow({
       chainId: sourceChain,
     });
     setProposal({ id, kind: needsApproval ? "approval" : "bridge" });
+    trackSafeProposal(
+      needsApproval ? "bridge_approve" : BRIDGE_ACTION[f.direction]
+    );
   };
   const approve = async () => {
     const f = inFlight();
@@ -515,17 +544,17 @@ export function BridgeFlow({
     setTxChain(sourceChain);
     continueAfterApproval.current = true;
     checkSigner();
-    setApproveTx(
-      await writeContractAsync({
-        account,
-        address: deposit ? L1_LPT : L2_LPT,
-        abi: erc20Abi,
-        functionName: "approve",
-        // Exactly this amount, as Arbitrum's bridge does.
-        args: [deposit ? L1_LPT_GATEWAY : L2_LPT_GATEWAY, f.amount],
-        chainId: sourceChain,
-      })
-    );
+    const h = await writeContractAsync({
+      account,
+      address: deposit ? L1_LPT : L2_LPT,
+      abi: erc20Abi,
+      functionName: "approve",
+      // Exactly this amount, as Arbitrum's bridge does.
+      args: [deposit ? L1_LPT_GATEWAY : L2_LPT_GATEWAY, f.amount],
+      chainId: sourceChain,
+    });
+    setApproveTx(h);
+    tracked("bridge_approve", h, sourceChain);
   };
 
   // Approved: wait for the allowance to read back, then bridge.
@@ -548,7 +577,13 @@ export function BridgeFlow({
         setSyncing(false);
         if (ok && continueAfterApproval.current) {
           continueAfterApproval.current = false;
-          run(send).catch((e) => setError(txErrorMessage(e)));
+          run(send).catch((e) => {
+            setError(txErrorMessage(e));
+            trackTransactionFailed(
+              BRIDGE_ACTION[flightRef.current?.direction ?? direction],
+              e
+            );
+          });
         }
       })
       .catch(() => setSyncing(false));
@@ -942,6 +977,11 @@ export function BridgeFlow({
                 const f: Flight = { direction, to, amount: amountWei };
                 flightRef.current = f;
                 setFlight(f);
+                // The approval goes first, unless it's in a Safe's batch.
+                const pressed =
+                  needsApproval && !(dest.isSafe && safeApp)
+                    ? "bridge_approve"
+                    : BRIDGE_ACTION[direction];
                 run(async () => {
                   if (dest.isSafe) {
                     await proposeAsSafe();
@@ -950,12 +990,17 @@ export function BridgeFlow({
                   // The wallet moves to the source network as part of
                   // bridging; the button only ever names the bridge.
                   if (!onSource) {
-                    await switchChainAsync({ chainId: sourceChain });
+                    await switchChainAsync({ chainId: sourceChain }).catch(
+                      (e) => {
+                        throw notSwitched(e);
+                      }
+                    );
                   }
                   await (needsApproval ? approve() : send());
                 }).catch((e) => {
                   continueAfterApproval.current = false;
                   setError(txErrorMessage(e));
+                  trackTransactionFailed(pressed, e);
                 });
               }}
             >
