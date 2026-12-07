@@ -207,8 +207,8 @@ function AprValue({ o }: { o: Listed }) {
             )}
             {raised && (
               <span>
-                Fee share raised to {pct(o.feeShare)}{" "}
-                {daysAgo(o.feeShareUpdateTimestamp)}: it counts as fees are paid
+                Fee share now {pct(o.feeShare)}, last changed{" "}
+                {daysAgo(o.feeShareUpdateTimestamp)}. It counts as fees are paid
                 at it.
               </span>
             )}

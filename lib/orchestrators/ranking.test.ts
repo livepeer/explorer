@@ -221,28 +221,49 @@ describe("paidFeeShare", () => {
 });
 
 describe("selfPaid", () => {
+  const t = (
+    id: string,
+    from: string,
+    to: string,
+    eth: string,
+    round = "100",
+    timestamp = 2_000
+  ) => ({
+    id,
+    faceValue: eth,
+    timestamp,
+    round: { id: round },
+    sender: { id: from },
+    recipient: { id: to },
+  });
+
   it("totals only tickets an address sent to itself, by round", () => {
-    const t = (
-      id: string,
-      from: string,
-      to: string,
-      eth: string,
-      round = "100"
-    ) => ({
-      id,
-      faceValue: eth,
-      round: { id: round },
-      sender: { id: from },
-      recipient: { id: to },
-    });
-    const out = selfPaid([
-      t("1", "0xa", "0xa", "1.5"),
-      t("2", "0xa", "0xb", "4"),
-      t("3", "0xa", "0xa", "0.5"),
-      t("4", "0xa", "0xa", "2", "101"),
-    ]);
-    expect(out.get("0xa")?.get("100")).toBe(2);
-    expect(out.get("0xa")?.get("101")).toBe(2);
+    const out = selfPaid(
+      [
+        t("1", "0xa", "0xa", "1.5"),
+        t("2", "0xa", "0xb", "4"),
+        t("3", "0xa", "0xa", "0.5"),
+        t("4", "0xa", "0xa", "2", "101"),
+      ],
+      1_000
+    );
+    expect(out.get("0xa")?.byRound.get("100")).toBe(2);
+    expect(out.get("0xa")?.byRound.get("101")).toBe(2);
+    expect(out.get("0xa")?.total).toBe(4);
     expect(out.has("0xb")).toBe(false);
+  });
+
+  it("keeps the cutoff's round whole, but totals only after the cutoff", () => {
+    // Round 100 straddles the cutoff at 1,000: its pool holds both tickets,
+    // the fee volume only the later one.
+    const out = selfPaid(
+      [
+        t("1", "0xa", "0xa", "1", "100", 900),
+        t("2", "0xa", "0xa", "3", "100", 1_100),
+      ],
+      1_000
+    );
+    expect(out.get("0xa")?.byRound.get("100")).toBe(4);
+    expect(out.get("0xa")?.total).toBe(3);
   });
 });

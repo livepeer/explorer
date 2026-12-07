@@ -685,6 +685,7 @@ const SELF_PAID_TICKETS = /* GraphQL */ `
     ) {
       id
       faceValue
+      timestamp
       round {
         id
       }
@@ -701,40 +702,56 @@ const SELF_PAID_TICKETS = /* GraphQL */ `
 type RawSelfTicket = {
   id: string;
   faceValue: string;
+  timestamp: number;
   round: Ref;
   sender: Ref;
   recipient: Ref;
 };
 
+type SelfPaid = {
+  /** ETH it paid itself since the cutoff: what its fee volume includes */
+  total: number;
+  /** ETH it paid itself by round id, the cutoff's round in full */
+  byRound: Map<string, number>;
+};
+
 /**
- * ETH each address paid itself, by round id: tickets whose sender is the
- * recipient. A ticket's fees go to the pool of the round it's redeemed in.
+ * ETH each address paid itself: tickets whose sender is the recipient. A
+ * ticket's fees go to the pool of the round it's redeemed in, so they're
+ * kept by round too, to take out of that round's pool.
  */
-export function selfPaid(rows: RawSelfTicket[]) {
-  const out = new Map<string, Map<string, number>>();
+export function selfPaid(
+  rows: RawSelfTicket[],
+  /** Start of the fee volume's window, unix seconds */
+  since: number
+) {
+  const out = new Map<string, SelfPaid>();
   for (const t of rows) {
     const from = t.sender?.id;
     if (!from || from !== t.recipient?.id) continue;
-    const byRound = out.get(from) ?? new Map<string, number>();
+    const eth = Number(t.faceValue);
+    const s = out.get(from) ?? { total: 0, byRound: new Map() };
     const round = t.round?.id ?? "";
-    byRound.set(round, (byRound.get(round) ?? 0) + Number(t.faceValue));
-    out.set(from, byRound);
+    s.byRound.set(round, (s.byRound.get(round) ?? 0) + eth);
+    if (Number(t.timestamp) >= since) s.total += eth;
+    out.set(from, s);
   }
   return out;
 }
-
-const sum = (m: Map<string, number> | undefined) =>
-  m ? [...m.values()].reduce((a, b) => a + b, 0) : 0;
 
 export async function fetchOrchestrators(
   protocol: Protocol
 ): Promise<Orchestrator[]> {
   const since = Math.floor(Date.now() / 1000) - 90 * 86400;
+  // Fee history from the start of the round the cutoff falls in: that
+  // round's fees after the cutoff are in the 90-day volume, so its share
+  // has to weigh in too.
+  const historySince = since - protocol.roundSeconds;
   const { transcoders } = await querySubgraph<{ transcoders: RawTranscoder[] }>(
     ORCHESTRATORS,
     {
       windowStart: windowStart(protocol),
-      feesSince: since,
+      feesSince: historySince,
       round: String(protocol.currentRound),
     }
   );
@@ -747,15 +764,17 @@ export async function fetchOrchestrators(
     "winningTicketRedeemedEvents",
     {
       ids: transcoders.map((t) => t.id),
-      since,
+      since: historySince,
     }
   )
-    .then(selfPaid)
-    .catch(() => new Map<string, Map<string, number>>());
+    .then((rows) => selfPaid(rows, since))
+    .catch(() => new Map<string, SelfPaid>());
   return transcoders.map((t) => ({
     ...toOrchestrator(t, protocol.currentRound, protocol.roundSeconds),
-    selfPaidFees90: sum(self.get(t.id)),
-    paidFeeShare: t.feePools ? paidFeeShare(t.feePools, self.get(t.id)) : null,
+    selfPaidFees90: self.get(t.id)?.total ?? 0,
+    paidFeeShare: t.feePools
+      ? paidFeeShare(t.feePools, self.get(t.id)?.byRound)
+      : null,
   }));
 }
 
