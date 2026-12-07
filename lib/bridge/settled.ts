@@ -8,8 +8,15 @@ import type { DepositStatus, TrackedDeposit } from "./types";
  * stays in this browser: only the status and a rough wait are ever sent.
  */
 
-/** Where a deposit is counted: where it ends, or where it gets stuck. */
+/**
+ * Where a deposit is counted: where it ends, or where it gets stuck.
+ * "lapsed" is under-counted: the server lists deposits for 8 days and a
+ * ticket lapses after 7, so it's only seen if the portfolio is opened in
+ * that window.
+ */
 export type Settled = Exclude<DepositStatus, "processing">;
+
+const SETTLED = new Set<string>(["arrived", "retry", "failed", "lapsed"]);
 
 /** How long it took to get there, from sending it to seeing it. */
 export type Wait = "under_15m" | "15m_to_1h" | "over_1h";
@@ -66,20 +73,35 @@ export function settle(
 
 const KEY = "livepeer-explorer.bridge-deposits-sent";
 
+/** An entry as this file writes it; anything else in storage is dropped. */
+const isWatched = (w: unknown): w is Watched => {
+  const x = w as Partial<Watched> | null;
+  return (
+    typeof x === "object" &&
+    x !== null &&
+    typeof x.tx === "string" &&
+    typeof x.sentAt === "number" &&
+    Array.isArray(x.seen) &&
+    x.seen.every((s) => SETTLED.has(s))
+  );
+};
+
 function read(): Watched[] {
   try {
     const list = JSON.parse(localStorage.getItem(KEY) ?? "[]");
-    return Array.isArray(list) ? list : [];
+    return Array.isArray(list) ? list.filter(isWatched) : [];
   } catch {
     return [];
   }
 }
 
+/** Whether it was stored: off or full, and nothing is counted. */
 function write(list: Watched[]) {
   try {
     localStorage.setItem(KEY, JSON.stringify(list));
+    return true;
   } catch {
-    // Storage is off or full: this deposit just isn't counted.
+    return false;
   }
 }
 
@@ -91,7 +113,8 @@ export function watchDeposit(tx: string, sentAt: number) {
 
 /**
  * The watched deposits that reached a new status in `deposits`, each
- * returned once however often it's read, across page loads and tabs.
+ * returned once however often it's read, across page loads and tabs. Only
+ * once that's stored: otherwise every load would count it again.
  */
 export function takeSettledDeposits(
   deposits: TrackedDeposit[],
@@ -100,6 +123,9 @@ export function takeSettledDeposits(
   const list = read();
   if (!list.length) return [];
   const { watched, settled } = settle(list, deposits, nowSec);
-  if (settled.length || watched.length !== list.length) write(watched);
-  return settled;
+  if (!settled.length) {
+    if (watched.length !== list.length) write(watched);
+    return [];
+  }
+  return write(watched) ? settled : [];
 }

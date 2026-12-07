@@ -89,6 +89,37 @@ describe("takeSettledDeposits", () => {
     expect(takeSettledDeposits([deposit("arrived")], SENT + 90)).toEqual([]);
   });
 
+  it("drops malformed entries instead of throwing", () => {
+    localStorage.setItem(
+      "livepeer-explorer.bridge-deposits-sent",
+      JSON.stringify([
+        null,
+        { sentAt: SENT },
+        { tx: TX, sentAt: SENT },
+        { tx: TX, sentAt: SENT, seen: ["nope"] },
+        { tx: TX, sentAt: SENT, seen: [] },
+      ])
+    );
+    expect(takeSettledDeposits([deposit("arrived")], SENT + 60)).toEqual([
+      { status: "arrived", wait: "under_15m" },
+    ]);
+    expect(() => watchDeposit(TX, SENT)).not.toThrow();
+  });
+
+  it("counts nothing it couldn't record, so it isn't counted again", () => {
+    watchDeposit(TX, SENT);
+    const full = jest
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(() => {
+        throw new Error("QuotaExceededError");
+      });
+    expect(takeSettledDeposits([deposit("arrived")], SENT + 60)).toEqual([]);
+    full.mockRestore();
+    expect(takeSettledDeposits([deposit("arrived")], SENT + 60)).toEqual([
+      { status: "arrived", wait: "under_15m" },
+    ]);
+  });
+
   it("does nothing when storage can't be read", () => {
     localStorage.setItem("livepeer-explorer.bridge-deposits-sent", "{oops");
     expect(takeSettledDeposits([deposit("arrived")], SENT)).toEqual([]);

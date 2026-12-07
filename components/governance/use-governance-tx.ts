@@ -9,6 +9,7 @@ import {
   useWriteContract,
   type UseWriteContractReturnType,
 } from "wagmi";
+import { getAccount } from "wagmi/actions";
 
 import {
   trackSafeProposal,
@@ -29,7 +30,7 @@ import { notSwitched, REVERTED, txErrorMessage } from "@/lib/tx";
  */
 export function useGovernanceTx(action: TxAction) {
   const isSafe = useIsSafe();
-  const { chainId, connector } = useAccount();
+  const { address, chainId, connector } = useAccount();
   const config = useConfig();
   const { switchChainAsync, isPending: switching } = useSwitchChain();
   const { writeContractAsync, isPending: writing } = useWriteContract();
@@ -46,11 +47,15 @@ export function useGovernanceTx(action: TxAction) {
   const reverted = receipt.isSuccess && receipt.data?.status === "reverted";
 
   // Counted once it's known whether this was a transaction or a Safe's
-  // proposal: a form can be sent before the Safe check is back.
+  // proposal: a form can be sent before the Safe check is back. Not if the
+  // wallet has moved to another account by then, whose check and wallet
+  // would be counted instead of the signer's.
   const tracked = useRef<string | undefined>(undefined);
+  const signedBy = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (!hash || isSafe === undefined || tracked.current === hash) return;
     tracked.current = hash;
+    if (address?.toLowerCase() !== signedBy.current) return;
     if (isSafe) trackSafeProposal(action);
     else
       trackTransaction(config, {
@@ -74,6 +79,7 @@ export function useGovernanceTx(action: TxAction) {
         });
       }
       const h = await writeContractAsync({ ...args, chainId: L2_CHAIN.id });
+      signedBy.current = getAccount(config).address?.toLowerCase();
       setHash(h);
       return h;
     } catch (e) {

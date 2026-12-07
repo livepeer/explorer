@@ -210,7 +210,11 @@ export function BridgeFlow({
     } catch (e) {
       // Declined in the wallet: leave it. A wallet that can't do this
       // gets the connect dialog instead.
-      if (describeTxError(e).reason !== "rejected") connectAgain();
+      // Some wallets say so only in words, with no code.
+      const { reason, message } = describeTxError(e);
+      if (reason !== "rejected" && !/rejected|denied/i.test(message)) {
+        connectAgain();
+      }
     } finally {
       setConnectingWallet(false);
     }
@@ -415,9 +419,12 @@ export function BridgeFlow({
   useEffect(() => {
     if (dest.unsupported) blocked(direction, "unsupported_destination");
   }, [dest.unsupported, direction]);
-  // Priced too high before the press: the button waits, and says why.
+  // Priced too high before the press: the button waits, and says why. Only
+  // a deposit is priced; its last error outlives a swap of direction.
   useEffect(() => {
-    if (price.error instanceof FeesTooHigh) blocked(direction, "fee_too_high");
+    if (direction === "toArbitrum" && price.error instanceof FeesTooHigh) {
+      blocked(direction, "fee_too_high");
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [price.error]);
 
@@ -488,6 +495,9 @@ export function BridgeFlow({
       });
       setSendTx(h);
       tracked("bridge_deposit", h, L1_CHAIN.id);
+      // Remembered as soon as it's sent, so closing the dialog before
+      // Ethereum confirms it doesn't lose it. One that never lands expires.
+      watchDeposit(h, Math.floor(Date.now() / 1000));
     } else {
       checkSigner();
       const h = await writeContractAsync({
@@ -640,15 +650,13 @@ export function BridgeFlow({
     const f = flightRef.current;
     if (!f) return;
     if (f.direction === "toArbitrum") {
-      const sentAt = Math.floor(Date.now() / 1000);
       addPendingDeposit({
         l1Tx: sendTx,
         from: wallet,
         to: f.to,
         amount: f.amount.toString(),
-        sentAt,
+        sentAt: Math.floor(Date.now() / 1000),
       });
-      watchDeposit(sendTx, sentAt);
     } else {
       // Shown everywhere at once, not only once the index picks it up.
       addSentWithdrawal({

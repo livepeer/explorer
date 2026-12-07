@@ -1928,11 +1928,12 @@ function StakingFlow({
             throw new TxBlocked(ensUncheckedMessage(picked.ens));
           }
           if (again === "moved") {
-            toast.error(
-              `${picked.ens} no longer resolves to the address shown. Choose the recipient again.`
-            );
+            const moved = `${picked.ens} no longer resolves to the address shown. Choose the recipient again.`;
+            toast.error(moved);
             setPicked(null);
             setVouched(false);
+            // Stopped here rather than thrown, so counted here.
+            trackTransactionFailed("transfer", new TxBlocked(moved));
             return;
           }
         }

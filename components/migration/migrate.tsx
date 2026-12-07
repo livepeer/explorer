@@ -25,7 +25,7 @@ import {
   useWaitForTransactionReceipt,
   useWriteContract,
 } from "wagmi";
-import { getAccount } from "wagmi/actions";
+import { getAccount, getBytecode } from "wagmi/actions";
 
 import { CopyButton, useIdentity } from "@/components/identity";
 import { Notice, Row } from "@/components/staking/staking";
@@ -40,7 +40,12 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input, Segmented } from "@/components/ui/misc";
-import { trackTransaction, trackTransactionFailed } from "@/lib/analytics";
+import {
+  trackSafeProposal,
+  trackTransaction,
+  trackTransactionFailed,
+} from "@/lib/analytics";
+import { isSafeProxy } from "@/lib/bridge/safe";
 import { DISCORD_URL, L1_CHAIN, L2_CHAIN } from "@/lib/config";
 import {
   formatETH,
@@ -301,6 +306,28 @@ function MigrateFlow({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sent]);
 
+  // A Safe paying for it returns a proposal, not a transaction: counted as
+  // one, without waiting on it, and apart from anything the dialog shows.
+  const trackSent = (hash: Hex, from: Hex) => {
+    if (connector?.id === "safe") {
+      trackSafeProposal("migrate");
+      return;
+    }
+    const sent = () =>
+      trackTransaction(config, {
+        action: "migrate",
+        hash,
+        chainId: L1_CHAIN.id,
+        connector: connector?.type,
+      });
+    // A bytecode read that fails says nothing: counted as a transaction,
+    // as most wallets aren't Safes.
+    getBytecode(config, { address: from, chainId: L1_CHAIN.id }).then(
+      (code) => (isSafeProxy(code) ? trackSafeProposal("migrate") : sent()),
+      () => sent()
+    );
+  };
+
   const migrate = async () => {
     if (running.current) return;
     running.current = true;
@@ -338,12 +365,7 @@ function MigrateFlow({
         account: from,
       } as unknown as Parameters<typeof writeContractAsync>[0]);
       setHash(h);
-      trackTransaction(config, {
-        action: "migrate",
-        hash: h,
-        chainId: L1_CHAIN.id,
-        connector: connector?.type,
-      });
+      trackSent(h, from);
     } catch (e) {
       setError(txErrorMessage(e));
       trackTransactionFailed("migrate", e);
