@@ -45,8 +45,8 @@ export class BridgeChanged extends TxBlocked {
 
 /** Arbitrum's side of a deposit is priced far above what it ever costs. */
 export class FeesTooHigh extends TxBlocked {
-  constructor() {
-    super("Fees look too high.");
+  constructor(message = "Fees look too high.") {
+    super(message);
     this.name = "FeesTooHigh";
   }
 }

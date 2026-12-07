@@ -29,6 +29,7 @@ import {
 } from "@/components/ui/dialog";
 import { SafeProposed } from "@/components/wallet/safe-proposed";
 import {
+  trackBridgeBlocked,
   trackSafeProposal,
   trackTransaction,
   trackTransactionFailed,
@@ -39,7 +40,7 @@ import {
   executeTransactionAbi,
   l1TxUrl,
 } from "@/lib/bridge/config";
-import { checkOutbox } from "@/lib/bridge/guards";
+import { BridgeChanged, checkOutbox } from "@/lib/bridge/guards";
 import { isSafeProxy } from "@/lib/bridge/safe";
 import type { BridgeWithdrawal } from "@/lib/bridge/types";
 import { markClaimed } from "@/lib/bridge/withdrawals";
@@ -257,6 +258,10 @@ export function ClaimFlow({
     } catch (e) {
       setError(txErrorMessage(e));
       trackTransactionFailed("bridge_claim", e);
+      // A claim ends a withdrawal to Ethereum.
+      if (e instanceof BridgeChanged) {
+        trackBridgeBlocked("toEthereum", "bridge_changed");
+      }
     }
   };
 

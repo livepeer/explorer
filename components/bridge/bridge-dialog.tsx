@@ -37,6 +37,9 @@ import {
 } from "@/components/ui/dialog";
 import { SafeProposed } from "@/components/wallet/safe-proposed";
 import {
+  type BridgeBlock,
+  trackBridgeBlocked,
+  trackBridgeOpened,
   trackSafeProposal,
   trackTransaction,
   trackTransactionFailed,
@@ -58,7 +61,8 @@ import {
   MAX_DEPOSIT_VALUE,
   priceDeposit,
 } from "@/lib/bridge/deposit";
-import { checkRoute, FeesTooHigh } from "@/lib/bridge/guards";
+import { BridgeChanged, checkRoute, FeesTooHigh } from "@/lib/bridge/guards";
+import { watchDeposit } from "@/lib/bridge/settled";
 import { addSentWithdrawal } from "@/lib/bridge/withdrawals";
 import { cn } from "@/lib/cn";
 import { L1_CHAIN, L2_CHAIN, txUrl } from "@/lib/config";
@@ -121,6 +125,14 @@ const arbitrumBridgeUrl = (direction: Direction) => {
  * whatever the form shows by then.
  */
 type Flight = { direction: Direction; to: `0x${string}`; amount: bigint };
+
+/** Which of the bridge's own checks stopped it, if one did. */
+const blockedBy = (e: unknown): BridgeBlock | null =>
+  e instanceof BridgeChanged
+    ? "bridge_changed"
+    : e instanceof FeesTooHigh
+    ? "fee_too_high"
+    : null;
 
 const day = (ms: number) =>
   new Date(ms).toLocaleDateString("en-US", { month: "short", day: "numeric" });
@@ -246,6 +258,13 @@ export function BridgeFlow({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [l1Wei]);
   const toArbitrum = direction === "toArbitrum";
+  // Counted once the direction is settled, once per opening.
+  const opened = useRef(false);
+  useEffect(() => {
+    if (opened.current || chosen === undefined) return;
+    opened.current = true;
+    trackBridgeOpened(chosen);
+  }, [chosen]);
   const sourceChain = toArbitrum ? L1_CHAIN.id : L2_CHAIN.id;
   const sourceWei = toArbitrum ? l1Wei : l2Wei;
   const { data: allowance, refetch: refetchAllowance } = useReadContract({
@@ -384,6 +403,23 @@ export function BridgeFlow({
 
   const done = sent.outcome === "success";
   const needsApproval = !syncing && (allowance ?? 0n) < amountWei;
+
+  // Each kind of stop counted once per opening and direction, however
+  // often it's shown or pressed into.
+  const blocks = useRef(new Set<string>());
+  const blocked = (d: Direction, reason: BridgeBlock | null) => {
+    if (!reason || blocks.current.has(`${d}:${reason}`)) return;
+    blocks.current.add(`${d}:${reason}`);
+    trackBridgeBlocked(d, reason);
+  };
+  useEffect(() => {
+    if (dest.unsupported) blocked(direction, "unsupported_destination");
+  }, [dest.unsupported, direction]);
+  // Priced too high before the press: the button waits, and says why.
+  useEffect(() => {
+    if (price.error instanceof FeesTooHigh) blocked(direction, "fee_too_high");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [price.error]);
 
   /** The bridge being sent: fixed at the press, cleared on start over. */
   const inFlight = () => {
@@ -578,11 +614,10 @@ export function BridgeFlow({
         if (ok && continueAfterApproval.current) {
           continueAfterApproval.current = false;
           run(send).catch((e) => {
+            const d = flightRef.current?.direction ?? direction;
             setError(txErrorMessage(e));
-            trackTransactionFailed(
-              BRIDGE_ACTION[flightRef.current?.direction ?? direction],
-              e
-            );
+            trackTransactionFailed(BRIDGE_ACTION[d], e);
+            blocked(d, blockedBy(e));
           });
         }
       })
@@ -605,13 +640,15 @@ export function BridgeFlow({
     const f = flightRef.current;
     if (!f) return;
     if (f.direction === "toArbitrum") {
+      const sentAt = Math.floor(Date.now() / 1000);
       addPendingDeposit({
         l1Tx: sendTx,
         from: wallet,
         to: f.to,
         amount: f.amount.toString(),
-        sentAt: Math.floor(Date.now() / 1000),
+        sentAt,
       });
+      watchDeposit(sendTx, sentAt);
     } else {
       // Shown everywhere at once, not only once the index picks it up.
       addSentWithdrawal({
@@ -693,13 +730,15 @@ export function BridgeFlow({
               const f = flightRef.current;
               if (proposal.kind === "bridge" && tx && f) {
                 if (f.direction === "toArbitrum") {
+                  const sentAt = Math.floor(Date.now() / 1000);
                   addPendingDeposit({
                     l1Tx: tx,
                     from: wallet,
                     to: f.to,
                     amount: f.amount.toString(),
-                    sentAt: Math.floor(Date.now() / 1000),
+                    sentAt,
                   });
+                  watchDeposit(tx, sentAt);
                 } else {
                   addSentWithdrawal({
                     tx,
@@ -1001,6 +1040,7 @@ export function BridgeFlow({
                   continueAfterApproval.current = false;
                   setError(txErrorMessage(e));
                   trackTransactionFailed(pressed, e);
+                  blocked(f.direction, blockedBy(e));
                 });
               }}
             >

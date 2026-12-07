@@ -1,0 +1,105 @@
+import type { DepositStatus, TrackedDeposit } from "./types";
+
+/*
+ * Deposits sent from this browser, remembered until they end, so how each
+ * one ended can be counted once (lib/analytics.ts). The list of deposits
+ * the app reads covers every address in the portfolio, which can include
+ * other people's, so only these are counted. The transaction is the key and
+ * stays in this browser: only the status and a rough wait are ever sent.
+ */
+
+/** Where a deposit is counted: where it ends, or where it gets stuck. */
+export type Settled = Exclude<DepositStatus, "processing">;
+
+/** How long it took to get there, from sending it to seeing it. */
+export type Wait = "under_15m" | "15m_to_1h" | "over_1h";
+
+export type Watched = {
+  /** The Ethereum transaction, lowercased. */
+  tx: string;
+  /** Unix seconds. */
+  sentAt: number;
+  /** Counted already: only "retry" can be followed by another. */
+  seen: Settled[];
+};
+
+const FINAL = new Set<DepositStatus>(["arrived", "failed", "lapsed"]);
+
+/**
+ * Long enough for a retry to run out (Arbitrum keeps a ticket a week), so
+ * one that's never reported isn't watched for ever.
+ */
+const KEEP_SEC = 14 * 86_400;
+
+export const waitFor = (sec: number): Wait =>
+  sec < 15 * 60 ? "under_15m" : sec < 60 * 60 ? "15m_to_1h" : "over_1h";
+
+/**
+ * What's new among the watched deposits, and what's still worth watching:
+ * each status once per deposit, and a deposit is forgotten once it ends.
+ */
+export function settle(
+  watched: Watched[],
+  deposits: TrackedDeposit[],
+  nowSec: number
+): { watched: Watched[]; settled: { status: Settled; wait: Wait }[] } {
+  const settled: { status: Settled; wait: Wait }[] = [];
+  const next: Watched[] = [];
+  for (const w of watched) {
+    const d = deposits.find((x) => x.l1Tx.toLowerCase() === w.tx);
+    if (!d || d.status === "processing") {
+      if (nowSec - w.sentAt < KEEP_SEC) next.push(w);
+      continue;
+    }
+    const status = d.status;
+    if (!w.seen.includes(status)) {
+      settled.push({ status, wait: waitFor(nowSec - d.sentAt) });
+    }
+    if (!FINAL.has(status)) {
+      next.push(
+        w.seen.includes(status) ? w : { ...w, seen: [...w.seen, status] }
+      );
+    }
+  }
+  return { watched: next, settled };
+}
+
+const KEY = "livepeer-explorer.bridge-deposits-sent";
+
+function read(): Watched[] {
+  try {
+    const list = JSON.parse(localStorage.getItem(KEY) ?? "[]");
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+function write(list: Watched[]) {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(list));
+  } catch {
+    // Storage is off or full: this deposit just isn't counted.
+  }
+}
+
+/** Remembers a deposit sent from here, to count how it ends. */
+export function watchDeposit(tx: string, sentAt: number) {
+  const key = tx.toLowerCase();
+  write([...read().filter((w) => w.tx !== key), { tx: key, sentAt, seen: [] }]);
+}
+
+/**
+ * The watched deposits that reached a new status in `deposits`, each
+ * returned once however often it's read, across page loads and tabs.
+ */
+export function takeSettledDeposits(
+  deposits: TrackedDeposit[],
+  nowSec: number
+) {
+  const list = read();
+  if (!list.length) return [];
+  const { watched, settled } = settle(list, deposits, nowSec);
+  if (settled.length || watched.length !== list.length) write(watched);
+  return settled;
+}

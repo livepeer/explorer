@@ -74,7 +74,17 @@ export type JourneyEvent =
   | "wallet_connect_opened"
   | "error_boundary_shown";
 
-export type AnalyticsEvent = FunnelEvent | TransactionEvent | JourneyEvent;
+/** The LPT bridge, past what its transactions already say. */
+export type BridgeEvent =
+  | "bridge_opened"
+  | "bridge_blocked"
+  | "bridge_deposit_settled";
+
+export type AnalyticsEvent =
+  | FunnelEvent
+  | TransactionEvent
+  | JourneyEvent
+  | BridgeEvent;
 
 /** Query parameters holding what someone typed, sent only as "[query]". */
 const TYPED_PARAMS = /([?&]q=)[^&#]*/g;
@@ -199,6 +209,45 @@ export function routePattern(path: string) {
     return `/governance/${second}/${third === "new" ? "new" : "[id]"}`;
   }
   return "other";
+}
+
+/** Which way LPT is bridged, as the bridge dialog names it. */
+type Direction = "toArbitrum" | "toEthereum";
+const DIRECTION: Record<Direction, string> = {
+  toArbitrum: "to_arbitrum",
+  toEthereum: "to_ethereum",
+};
+
+/** The bridge dialog was opened, once its direction is settled. */
+export function trackBridgeOpened(direction: Direction) {
+  trackEvent("bridge_opened", {
+    direction: DIRECTION[direction],
+    surface: currentSurface(),
+  });
+}
+
+/** Why one of the bridge's own checks stopped it before signing. */
+export type BridgeBlock =
+  /** Arbitrum or Livepeer changed the bridge contracts (BridgeChanged). */
+  | "bridge_changed"
+  /** Arbitrum's side of a deposit is priced far too high (FeesTooHigh). */
+  | "fee_too_high"
+  /** A contract that isn't a Safe, whose other side nobody can vouch for. */
+  | "unsupported_destination";
+
+export function trackBridgeBlocked(direction: Direction, reason: BridgeBlock) {
+  trackEvent("bridge_blocked", { direction: DIRECTION[direction], reason });
+}
+
+/**
+ * A deposit sent from this browser reached a status worth counting (see
+ * lib/bridge/settled.ts), and roughly how long it took to get there.
+ */
+export function trackDepositSettled(
+  status: "arrived" | "retry" | "failed" | "lapsed",
+  wait: "under_15m" | "15m_to_1h" | "over_1h"
+) {
+  trackEvent("bridge_deposit_settled", { status, wait });
 }
 
 /** The error page was shown, and on which route. */

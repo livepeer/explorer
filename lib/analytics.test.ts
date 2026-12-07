@@ -9,6 +9,9 @@ import {
   DELEGATION_EVENTS,
   redactUrl,
   routePattern,
+  trackBridgeBlocked,
+  trackBridgeOpened,
+  trackDepositSettled,
   trackErrorShown,
   trackEventOnce,
   trackSafeProposal,
@@ -311,6 +314,23 @@ describe("routePattern", () => {
     trackErrorShown("/accounts/titan-node.eth");
     expect(jest.mocked(track).mock.calls).toEqual([
       ["error_boundary_shown", { route: "/accounts/[address]" }],
+    ]);
+  });
+});
+
+describe("bridge events", () => {
+  it("name the direction and nothing about the wallet", () => {
+    window.history.pushState({}, "", "/accounts/titan-node.eth");
+    trackBridgeOpened("toArbitrum");
+    trackBridgeBlocked("toEthereum", "bridge_changed");
+    trackDepositSettled("retry", "15m_to_1h");
+    expect(jest.mocked(track).mock.calls).toEqual([
+      ["bridge_opened", { direction: "to_arbitrum", surface: "account" }],
+      [
+        "bridge_blocked",
+        { direction: "to_ethereum", reason: "bridge_changed" },
+      ],
+      ["bridge_deposit_settled", { status: "retry", wait: "15m_to_1h" }],
     ]);
   });
 });
