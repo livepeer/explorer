@@ -58,7 +58,6 @@ import {
   migrationCall,
   type MigrationKind,
   type MigrationPlan,
-  MigrationRejected,
   planMigration,
   priceMigration,
   readSentMigrations,
@@ -68,6 +67,7 @@ import {
   subscribeSentMigrations,
   typedDataForCli,
 } from "@/lib/migration/l1";
+import { TxBlocked, txErrorMessage } from "@/lib/tx";
 
 /*
  * Moving what an address still has on Ethereum to Arbitrum: an
@@ -171,16 +171,6 @@ const etherscanTx = (hash: string) => `https://etherscan.io/tx/${hash}`;
 
 /** Ethereum gas for a migration (measured ~150k–250k), for estimates. */
 const MIGRATE_GAS = 300_000n;
-
-function errorText(e: unknown) {
-  if (e instanceof MigrationRejected) return e.message;
-  const msg =
-    e instanceof Error
-      ? (e as { shortMessage?: string }).shortMessage ?? e.message
-      : String(e);
-  if (/rejected|denied/i.test(msg)) return "You declined it in your wallet.";
-  return msg.split("\n")[0];
-}
 
 const TITLE: Record<MigrationKind, string> = {
   orchestrator: "Migrate orchestrator stake",
@@ -321,7 +311,7 @@ function MigrateFlow({
         !isSelf &&
         !(await signatureIsFrom(kind, account, lockIds, signature))
       ) {
-        throw new Error(
+        throw new TxBlocked(
           `That signature isn't from ${display} for this migration.`
         );
       }
@@ -333,9 +323,12 @@ function MigrateFlow({
       const f = await priceMigration(l1!, l2!, { data: p.data, account });
       // Read now, not from this render: accounts can switch mid-flow.
       const from = getAccount(config).address?.toLowerCase() as Hex | undefined;
-      if (!from) throw new Error("Connect a wallet to send it.");
+      if (!from) throw new TxBlocked("Connect a wallet to send it.");
       if (isSelf && from !== account) {
-        throw new Error(`Switch to ${display} in your wallet to continue.`);
+        throw new TxBlocked(
+          `Switch to ${display} in your wallet to continue.`,
+          "wrong_account"
+        );
       }
       setHash(
         await writeContractAsync({
@@ -344,7 +337,7 @@ function MigrateFlow({
         } as unknown as Parameters<typeof writeContractAsync>[0])
       );
     } catch (e) {
-      setError(errorText(e));
+      setError(txErrorMessage(e));
     } finally {
       running.current = false;
       setBusy(false);
@@ -427,7 +420,7 @@ function MigrateFlow({
               </Notice>
             )}
             {fee.error && (
-              <Notice tone="warning">{errorText(fee.error)}</Notice>
+              <Notice tone="warning">{txErrorMessage(fee.error)}</Notice>
             )}
             {!isSelf && !isContract && (
               <SignFor

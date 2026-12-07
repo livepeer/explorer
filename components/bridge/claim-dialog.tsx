@@ -40,8 +40,8 @@ import { markClaimed } from "@/lib/bridge/withdrawals";
 import { L1_CHAIN, txUrl } from "@/lib/config";
 import { formatLPT, fromWei } from "@/lib/format";
 import { safeAppUrl } from "@/lib/hooks/safe";
+import { txErrorMessage } from "@/lib/tx";
 
-import { errorText } from "./error-text";
 import { useTxOutcome } from "./use-tx-outcome";
 
 /**
@@ -191,7 +191,7 @@ export function ClaimFlow({
       if (!onEthereum) await switchChainAsync({ chainId: L1_CHAIN.id });
       await send();
     } catch (e) {
-      setError(errorText(e));
+      setError(txErrorMessage(e));
     } finally {
       submitting.current = false;
       setSubmitted(false);
@@ -231,14 +231,14 @@ export function ClaimFlow({
       if (isSafe) setProposal(h);
       else setHash(h);
     } catch (e) {
-      setError(errorText(e));
+      setError(txErrorMessage(e));
     }
   };
 
   const problem =
     checked?.error ??
     (prepared.error ? (prepared.error as Error).message : null) ??
-    (fee.error ? errorText(fee.error) : null);
+    (fee.error ? txErrorMessage(fee.error) : null);
 
   return (
     <>

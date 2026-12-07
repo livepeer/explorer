@@ -22,18 +22,9 @@ import { cn } from "@/lib/cn";
 import { L2_CHAIN, txUrl } from "@/lib/config";
 import { useIsSafe } from "@/lib/hooks/safe";
 import { refreshWhenIndexed } from "@/lib/subgraph/sync";
-import { REVERTED } from "@/lib/tx";
+import { REVERTED, TxBlocked, txErrorMessage } from "@/lib/tx";
 
 type Hash = `0x${string}`;
-
-function errorMessage(e: unknown) {
-  const msg =
-    e instanceof Error
-      ? (e as { shortMessage?: string }).shortMessage ?? e.message
-      : String(e);
-  if (/user rejected|denied/i.test(msg)) return "Request rejected in wallet";
-  return msg.split("\n")[0];
-}
 
 /**
  * Choice buttons, optional reason, one primary action. The parent supplies
@@ -105,7 +96,7 @@ export function VoteForm({
   }, [succeeded]);
 
   useEffect(() => {
-    if (receipt.isError) setError(errorMessage(receipt.error));
+    if (receipt.isError) setError(txErrorMessage(receipt.error));
     else if (reverted) setError(REVERTED);
   }, [receipt.isError, receipt.error, reverted]);
 
@@ -172,7 +163,7 @@ export function VoteForm({
     try {
       setHash(await send(choice, reason.trim()));
     } catch (e) {
-      setError(errorMessage(e));
+      setError(txErrorMessage(e));
     } finally {
       setSigning(false);
     }
@@ -242,7 +233,7 @@ export function VoteForm({
           disabled={switching}
           onClick={() =>
             switchChainAsync({ chainId: L2_CHAIN.id }).catch((e) =>
-              setError(errorMessage(e))
+              setError(txErrorMessage(e))
             )
           }
         >
@@ -306,7 +297,7 @@ export function PollVoteForm({ pollAddress }: { pollAddress: string }) {
           chainId: L2_CHAIN.id,
         });
         if (!code || keccak256(code) !== POLL_CODE_HASH) {
-          throw new Error(
+          throw new TxBlocked(
             "This address isn't a Livepeer poll contract, so no vote was sent."
           );
         }

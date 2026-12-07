@@ -134,7 +134,13 @@ import {
 } from "@/lib/subgraph/authorizations";
 import type { Orchestrator } from "@/lib/subgraph/network";
 import { refreshWhenIndexed } from "@/lib/subgraph/sync";
-import { REVERTED } from "@/lib/tx";
+import {
+  APPROVAL_REMOVED,
+  NOT_ENOUGH_LPT,
+  REVERTED,
+  TxBlocked,
+  txErrorMessage,
+} from "@/lib/tx";
 
 import { type Recipient, RecipientPicker, RecipientRow } from "./recipient";
 
@@ -330,7 +336,10 @@ function useTx(
   // Never sign from an account other than the one this action is for.
   const checkSigner = () => {
     if (!signer || address?.toLowerCase() !== signer.toLowerCase()) {
-      throw new Error("Switch to the right account in your wallet first");
+      throw new TxBlocked(
+        "Switch to the right account in your wallet first",
+        "wrong_account"
+      );
     }
   };
 
@@ -378,33 +387,6 @@ function useTx(
     reverted,
     block: receipt.data?.blockNumber,
   };
-}
-
-const NOT_ENOUGH_LPT = "Your wallet no longer has enough LPT for this amount.";
-const APPROVAL_REMOVED =
-  "Your LPT approval was removed. Approve again to continue.";
-
-function errorMessage(e: unknown) {
-  const msg =
-    e instanceof Error
-      ? (e as { shortMessage?: string }).shortMessage ?? e.message
-      : String(e);
-  if (/user rejected|denied/i.test(msg)) return "Request rejected in wallet";
-  // The revert reason is on a later line, so check the full message.
-  const full = e instanceof Error ? e.message : msg;
-  if (/insufficient allowance|exceeds allowance/i.test(full)) {
-    return APPROVAL_REMOVED;
-  }
-  if (/exceeds balance|insufficient balance/i.test(full)) {
-    return NOT_ENOUGH_LPT;
-  }
-  if (/ILLEGAL_CLAIM_EARNINGS/.test(full)) {
-    return "The orchestrator hasn't called reward yet this round, and the protocol holds this until it does so nobody misses this round's rewards. Try again later this round.";
-  }
-  // "…reverted with the following reason:" puts the reason on the next line.
-  const [first, ...rest] = msg.split("\n").map((l) => l.trim());
-  const next = rest.find(Boolean);
-  return /:$/.test(first) && next ? `${first} ${next}` : first;
 }
 
 /* ── UI pieces ───────────────────────────────────────────────────────────── */
@@ -630,7 +612,7 @@ function transferBlocked(e: unknown, toName: string) {
   if (/INVALID_DELEGATOR/.test(msg)) {
     return `${toName} is this stake's orchestrator, and an orchestrator can't be given stake delegated to itself this way.`;
   }
-  return errorMessage(e);
+  return txErrorMessage(e);
 }
 
 /**
@@ -1511,10 +1493,10 @@ function StakingFlow({
             refetchAllowance(),
           ]);
           if (((bal as bigint | undefined) ?? 0n) < amountWei) {
-            throw new Error(NOT_ENOUGH_LPT);
+            throw new TxBlocked(NOT_ENOUGH_LPT, "insufficient_lpt");
           }
           if (((allow as bigint | undefined) ?? 0n) < amountWei) {
-            throw new Error(APPROVAL_REMOVED);
+            throw new TxBlocked(APPROVAL_REMOVED, "allowance_removed");
           }
         }
         track(
@@ -1894,7 +1876,7 @@ function StakingFlow({
         if (picked?.ens) {
           const again = await recheckEns(picked.ens, picked.address);
           if (again === "unchecked") {
-            throw new Error(ensUncheckedMessage(picked.ens));
+            throw new TxBlocked(ensUncheckedMessage(picked.ens));
           }
           if (again === "moved") {
             toast.error(
@@ -2041,10 +2023,10 @@ function StakingFlow({
         if (action.ens && action.authorized) {
           const again = await recheckEns(action.ens, bonder);
           if (again === "unchecked") {
-            throw new Error(ensUncheckedMessage(action.ens));
+            throw new TxBlocked(ensUncheckedMessage(action.ens));
           }
           if (again === "moved") {
-            throw new Error(
+            throw new TxBlocked(
               `${action.ens} no longer points to the address shown, so nothing was sent. Close this and authorize the wallet again from Manage authorized wallets.`
             );
           }
@@ -2226,7 +2208,10 @@ function StakingFlow({
         } catch (e) {
           // Name the orchestrator it's waiting on: this wallet's own.
           if (isClaimHeldError(e) && ownDelegate) {
-            throw new Error(claimHeldMessage(ownDelegateName));
+            throw new TxBlocked(
+              claimHeldMessage(ownDelegateName),
+              "reward_hold"
+            );
           }
           throw e;
         }
@@ -2466,7 +2451,7 @@ function StakingFlow({
             className="w-full sm:w-auto"
             onClick={() =>
               switchChainAsync({ chainId: L2_CHAIN.id }).catch((e) =>
-                setError(errorMessage(e))
+                setError(txErrorMessage(e))
               )
             }
           >
@@ -2482,7 +2467,7 @@ function StakingFlow({
               try {
                 await run();
               } catch (e) {
-                setError(errorMessage(e));
+                setError(txErrorMessage(e));
               }
             }}
           >

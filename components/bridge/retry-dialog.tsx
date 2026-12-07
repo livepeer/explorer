@@ -31,8 +31,8 @@ import { ARB_RETRYABLE_TX, arbRetryableTxAbi } from "@/lib/bridge/tickets";
 import type { TrackedDeposit } from "@/lib/bridge/types";
 import { L2_CHAIN, txUrl } from "@/lib/config";
 import { formatDate, formatLPT, fromWei } from "@/lib/format";
+import { txErrorMessage } from "@/lib/tx";
 
-import { errorText } from "./error-text";
 import { useTxOutcome } from "./use-tx-outcome";
 
 /** How long to wait for Arbitrum to report the retry before saying so. */
@@ -164,14 +164,14 @@ export function RetryFlow({
         })
       );
     } catch (e) {
-      setError(errorText(e));
+      setError(txErrorMessage(e));
     } finally {
       submitting.current = false;
       setSubmitted(false);
     }
   };
 
-  const problem = fee.error && !hash ? errorText(fee.error) : null;
+  const problem = fee.error && !hash ? txErrorMessage(fee.error) : null;
 
   return (
     <>

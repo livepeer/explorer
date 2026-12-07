@@ -52,7 +52,7 @@ import {
   MAX_DEPOSIT_VALUE,
   priceDeposit,
 } from "@/lib/bridge/deposit";
-import { checkRoute } from "@/lib/bridge/guards";
+import { checkRoute, FeesTooHigh } from "@/lib/bridge/guards";
 import { addSentWithdrawal } from "@/lib/bridge/withdrawals";
 import { cn } from "@/lib/cn";
 import { L1_CHAIN, L2_CHAIN, txUrl } from "@/lib/config";
@@ -68,10 +68,10 @@ import { LIVE_READ, refetchUntil } from "@/lib/hooks/live-read";
 import { usePrices } from "@/lib/hooks/queries";
 import { safeAppUrl } from "@/lib/hooks/safe";
 import { useAddresses } from "@/lib/hooks/watchlist";
+import { describeTxError, TxBlocked, txErrorMessage } from "@/lib/tx";
 
 import type { Direction } from "./context";
 import { useDestination } from "./destination";
-import { errorText } from "./error-text";
 import { ReminderMenu } from "./reminder-menu";
 import { Transfers } from "./transfers";
 import { useTxOutcome } from "./use-tx-outcome";
@@ -181,7 +181,7 @@ export function BridgeFlow({
     } catch (e) {
       // Declined in the wallet: leave it. A wallet that can't do this
       // gets the connect dialog instead.
-      if (!/rejected|denied/i.test(errorText(e))) connectAgain();
+      if (describeTxError(e).reason !== "rejected") connectAgain();
     } finally {
       setConnectingWallet(false);
     }
@@ -370,7 +370,8 @@ export function BridgeFlow({
 
   /** The bridge being sent: fixed at the press, cleared on start over. */
   const inFlight = () => {
-    if (!flightRef.current) throw new Error("Nothing to bridge. Try again.");
+    if (!flightRef.current)
+      throw new TxBlocked("Nothing to bridge. Try again.");
     return flightRef.current;
   };
 
@@ -382,7 +383,10 @@ export function BridgeFlow({
   // switch while an approval confirms. Read fresh, not from this render.
   const checkSigner = () => {
     if (getAccount(config).address?.toLowerCase() !== wallet.toLowerCase()) {
-      throw new Error(`Switch to ${walletName} in your wallet to continue.`);
+      throw new TxBlocked(
+        `Switch to ${walletName} in your wallet to continue.`,
+        "wrong_account"
+      );
     }
   };
 
@@ -410,7 +414,7 @@ export function BridgeFlow({
         to: f.to,
         amount: f.amount,
       });
-      if (p.value > MAX_DEPOSIT_VALUE) throw new Error("Fees look too high.");
+      if (p.value > MAX_DEPOSIT_VALUE) throw new FeesTooHigh();
       checkSigner();
       setSendTx(
         await writeContractAsync({
@@ -462,7 +466,7 @@ export function BridgeFlow({
         to: f.to,
         amount: f.amount,
       });
-      if (p.value > MAX_DEPOSIT_VALUE) throw new Error("Fees look too high.");
+      if (p.value > MAX_DEPOSIT_VALUE) throw new FeesTooHigh();
       bridgeCall = {
         to: L1_GATEWAY_ROUTER,
         data: encodeFunctionData({
@@ -544,7 +548,7 @@ export function BridgeFlow({
         setSyncing(false);
         if (ok && continueAfterApproval.current) {
           continueAfterApproval.current = false;
-          run(send).catch((e) => setError(errorText(e)));
+          run(send).catch((e) => setError(txErrorMessage(e)));
         }
       })
       .catch(() => setSyncing(false));
@@ -630,7 +634,7 @@ export function BridgeFlow({
     (!toArbitrum || Boolean(price.data)) &&
     !busy;
   const step = needsApproval ? "1 of 2" : approveTx ? "2 of 2" : null;
-  const problem = price.error ? errorText(price.error) : null;
+  const problem = price.error ? txErrorMessage(price.error) : null;
 
   // What was sent, for the messages after: not what the form shows now.
   const sentAmount = flight?.amount ?? amountWei;
@@ -951,7 +955,7 @@ export function BridgeFlow({
                   await (needsApproval ? approve() : send());
                 }).catch((e) => {
                   continueAfterApproval.current = false;
-                  setError(errorText(e));
+                  setError(txErrorMessage(e));
                 });
               }}
             >

@@ -1,5 +1,7 @@
 import type { PublicClient } from "viem";
 
+import { TxBlocked } from "@/lib/tx";
+
 import {
   ARB_BRIDGE,
   ARB_INBOX,
@@ -32,12 +34,20 @@ const allowedOutboxesAbi = [
 ] as const;
 
 /** Arbitrum or Livepeer changed the bridge since this app was built. */
-export class BridgeChanged extends Error {
+export class BridgeChanged extends TxBlocked {
   constructor() {
     super(
       "Arbitrum's bridge for LPT has changed, so bridging is paused here. Use Arbitrum's bridge at bridge.arbitrum.io."
     );
     this.name = "BridgeChanged";
+  }
+}
+
+/** Arbitrum's side of a deposit is priced far above what it ever costs. */
+export class FeesTooHigh extends TxBlocked {
+  constructor() {
+    super("Fees look too high.");
+    this.name = "FeesTooHigh";
   }
 }
 

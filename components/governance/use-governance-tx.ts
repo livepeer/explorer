@@ -11,16 +11,7 @@ import {
 
 import { L2_CHAIN } from "@/lib/config";
 import { useIsSafe } from "@/lib/hooks/safe";
-import { REVERTED } from "@/lib/tx";
-
-export function txErrorMessage(e: unknown) {
-  const msg =
-    e instanceof Error
-      ? (e as { shortMessage?: string }).shortMessage ?? e.message
-      : String(e);
-  if (/user rejected|denied/i.test(msg)) return "Request rejected in wallet";
-  return msg.split("\n")[0];
-}
+import { REVERTED, txErrorMessage } from "@/lib/tx";
 
 /**
  * One governance transaction on Arbitrum: switch the wallet there if it's
