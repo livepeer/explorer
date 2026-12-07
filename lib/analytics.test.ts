@@ -8,11 +8,15 @@ import { notSwitched } from "@/lib/tx";
 import {
   DELEGATION_EVENTS,
   redactUrl,
+  routePattern,
+  trackErrorShown,
   trackEventOnce,
   trackSafeProposal,
+  trackStakingDialogOpened,
   trackTransaction,
   trackTransactionFailed,
   trackWalletConnected,
+  trackWalletConnectOpened,
   UNBONDING_EVENTS,
   walletKind,
 } from "./analytics";
@@ -236,5 +240,77 @@ describe("walletKind", () => {
       "other",
     ]);
     expect(walletKind(undefined)).toBe("other");
+  });
+});
+
+describe("trackWalletConnectOpened", () => {
+  it("tags the page, and skips governance as connects do", () => {
+    trackWalletConnectOpened("/orchestrators");
+    trackWalletConnectOpened("/governance/proposals/new");
+    expect(jest.mocked(track).mock.calls).toEqual([
+      ["wallet_connect_opened", { surface: "orchestrators_list" }],
+    ]);
+  });
+});
+
+describe("trackStakingDialogOpened", () => {
+  it("tags the page it was opened on", () => {
+    window.history.pushState(
+      {},
+      "",
+      "/orchestrators/0xb29178bd5e0da702ab69129048af7b9fcf222026"
+    );
+    trackStakingDialogOpened("delegate");
+    expect(jest.mocked(track).mock.calls).toEqual([
+      [
+        "staking_dialog_opened",
+        { action: "delegate", surface: "orchestrator_detail" },
+      ],
+    ]);
+  });
+});
+
+describe("routePattern", () => {
+  it("names the route, never the address, name or id in it", () => {
+    expect(
+      [
+        "/",
+        "/orchestrators",
+        "/orchestrators/0xb29178bd5e0da702ab69129048af7b9fcf222026",
+        "/accounts/titan-node.eth",
+        "/gateways/0xb29178bd5e0da702ab69129048af7b9fcf222026",
+        "/governance",
+        "/governance/polls/0xb29178bd5e0da702ab69129048af7b9fcf222026",
+        "/governance/proposals/1234567890",
+        "/governance/proposals/new",
+        "/activity?q=alice.xyz",
+      ].map(routePattern)
+    ).toEqual([
+      "/",
+      "/orchestrators",
+      "/orchestrators/[address]",
+      "/accounts/[address]",
+      "/gateways/[address]",
+      "/governance",
+      "/governance/polls/[id]",
+      "/governance/proposals/[id]",
+      "/governance/proposals/new",
+      "/activity",
+    ]);
+  });
+
+  it("calls anything else other, so nothing typed gets through", () => {
+    expect(
+      ["/titan-node.eth", "/accounts/alice.eth/extra", "/governance/x/y"].map(
+        routePattern
+      )
+    ).toEqual(["other", "other", "other"]);
+  });
+
+  it("is what the error page sends", () => {
+    trackErrorShown("/accounts/titan-node.eth");
+    expect(jest.mocked(track).mock.calls).toEqual([
+      ["error_boundary_shown", { route: "/accounts/[address]" }],
+    ]);
   });
 });

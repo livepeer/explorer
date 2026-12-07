@@ -71,6 +71,7 @@ import {
   REDELEGATION_EVENTS,
   trackEvent,
   trackSafeProposal,
+  trackStakingDialogOpened,
   trackTransaction,
   trackTransactionFailed,
   type TransactionEvents,
@@ -285,6 +286,7 @@ export function StakingProvider({ children }: { children: React.ReactNode }) {
   const start = useCallback((a: StakingAction) => {
     setAction(a);
     setOpen(true);
+    trackStakingDialogOpened(TX_ACTION[a.kind]);
   }, []);
 
   return (

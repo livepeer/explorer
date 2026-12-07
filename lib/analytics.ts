@@ -68,7 +68,13 @@ export type TransactionEvent =
   | "transaction_failed"
   | "safe_proposal_created";
 
-export type AnalyticsEvent = FunnelEvent | TransactionEvent;
+/** Where people start things, and where the app lets them down. */
+export type JourneyEvent =
+  | "staking_dialog_opened"
+  | "wallet_connect_opened"
+  | "error_boundary_shown";
+
+export type AnalyticsEvent = FunnelEvent | TransactionEvent | JourneyEvent;
 
 /** Query parameters holding what someone typed, sent only as "[query]". */
 const TYPED_PARAMS = /([?&]q=)[^&#]*/g;
@@ -142,6 +148,62 @@ function connectSurface(path: string) {
 export function trackWalletConnected(path: string) {
   if (path.startsWith("/governance")) return;
   trackEvent("wallet_connected", { surface: connectSurface(path) });
+}
+
+/** The connect screen was shown; skipped on governance, as connects are. */
+export function trackWalletConnectOpened(path: string) {
+  if (path.startsWith("/governance")) return;
+  trackEvent("wallet_connect_opened", { surface: connectSurface(path) });
+}
+
+/** The page this is on, as a surface (see connectSurface). */
+const currentSurface = () =>
+  connectSurface(typeof window === "undefined" ? "" : window.location.pathname);
+
+/**
+ * A staking dialog was opened, from wherever it was. A delegation counts as
+ * "delegate" here: whether it adds to one or switches isn't read yet.
+ */
+export function trackStakingDialogOpened(action: TxAction) {
+  trackEvent("staking_dialog_opened", { action, surface: currentSurface() });
+}
+
+const ADDRESSED = new Set(["accounts", "gateways", "orchestrators"]);
+const STATIC = new Set([
+  "activity",
+  "gateways",
+  "governance",
+  "network",
+  "orchestrators",
+]);
+
+/**
+ * The route a path belongs to, e.g. `/orchestrators/[address]`: an address,
+ * ENS name or id is never part of it. A path that isn't one of the app's
+ * routes is "other", so what's sent is always one of a short list.
+ */
+export function routePattern(path: string) {
+  const [first, second, third, ...rest] = path
+    .split(/[?#]/)[0]
+    .split("/")
+    .filter(Boolean);
+  if (!first) return "/";
+  if (!second) return STATIC.has(first) ? `/${first}` : "other";
+  if (third === undefined && ADDRESSED.has(first)) return `/${first}/[address]`;
+  if (
+    first === "governance" &&
+    (second === "polls" || second === "proposals") &&
+    third !== undefined &&
+    rest.length === 0
+  ) {
+    return `/governance/${second}/${third === "new" ? "new" : "[id]"}`;
+  }
+  return "other";
+}
+
+/** The error page was shown, and on which route. */
+export function trackErrorShown(path: string) {
+  trackEvent("error_boundary_shown", { route: routePattern(path) });
 }
 
 export type TransactionEvents = {
