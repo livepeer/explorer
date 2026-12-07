@@ -69,6 +69,12 @@ type RawWindowPool = {
   cumulativeRewardFactor: string;
 };
 
+type RawFeePool = {
+  fees: string;
+  /** Fee share in force that round, ppm */
+  feeShare: string;
+};
+
 type RawTranscoder = {
   id: string;
   activationRound: string;
@@ -88,6 +94,8 @@ type RawTranscoder = {
   delegator: { bondedAmount: string } | null;
   delegators: { id: string }[] | null;
   pools: RawWindowPool[] | null;
+  /** The list only: its pools of the last 90 days that took fees. */
+  feePools?: RawFeePool[] | null;
   lifetimeRewardCommission?: string;
   lifetimeFeeCommission?: string;
 };
@@ -464,6 +472,12 @@ export type Orchestrator = {
    * own address. Not demand for its work, so left out of its fee yield.
    */
   selfPaidFees90: number;
+  /**
+   * The fee share (%) its fees of the last 90 days were actually paid out
+   * at: each round's share, weighted by that round's fees. Null with no fees
+   * in the window, or where it wasn't read.
+   */
+  paidFeeShare: number | null;
 };
 
 const TRANSCODER_FIELDS = /* GraphQL */ `
@@ -493,7 +507,7 @@ const TRANSCODER_FIELDS = /* GraphQL */ `
 `;
 
 const ORCHESTRATORS = /* GraphQL */ `
-  query Orchestrators($windowStart: Int!, $round: BigInt!) {
+  query Orchestrators($windowStart: Int!, $feesSince: Int!, $round: BigInt!) {
     transcoders(
       where: { activationRound_lte: $round, deactivationRound_gt: $round }
       first: 200
@@ -508,6 +522,10 @@ const ORCHESTRATORS = /* GraphQL */ `
         rewardTokens
         rewardCut
         cumulativeRewardFactor
+      }
+      feePools: pools(first: 200, where: { fees_gt: "0", round_: { startTimestamp_gte: $feesSince } }) {
+        fees
+        feeShare
       }
     }
   }
@@ -581,6 +599,22 @@ export function rewardStats(
   };
 }
 
+/**
+ * The fee share (%) fees were actually paid out at: each round's share
+ * weighted by its fees. A share raised yesterday barely moves it, so a
+ * promise isn't ranked as if it had been kept for 90 days.
+ */
+export function paidFeeShare(pools: RawFeePool[]) {
+  let fees = 0;
+  let toDelegators = 0;
+  for (const p of pools) {
+    const f = Number(p.fees);
+    fees += f;
+    toDelegators += f * (Number(p.feeShare) / 1e6);
+  }
+  return fees > 0 ? (toDelegators / fees) * 100 : null;
+}
+
 function toOrchestrator(
   t: RawTranscoder,
   currentRound: number,
@@ -608,6 +642,7 @@ function toOrchestrator(
     delegatorCount: t.delegators?.length ?? 0,
     serviceURI: t.serviceURI ?? null,
     selfPaidFees90: 0,
+    paidFeeShare: t.feePools ? paidFeeShare(t.feePools) : null,
     ...rewardStats(
       t.pools ?? [],
       currentRound,
@@ -668,10 +703,12 @@ export function selfPaid(rows: RawSelfTicket[]) {
 export async function fetchOrchestrators(
   protocol: Protocol
 ): Promise<Orchestrator[]> {
+  const since = Math.floor(Date.now() / 1000) - 90 * 86400;
   const { transcoders } = await querySubgraph<{ transcoders: RawTranscoder[] }>(
     ORCHESTRATORS,
     {
       windowStart: windowStart(protocol),
+      feesSince: since,
       round: String(protocol.currentRound),
     }
   );
@@ -684,7 +721,7 @@ export async function fetchOrchestrators(
     "winningTicketRedeemedEvents",
     {
       ids: transcoders.map((t) => t.id),
-      since: Math.floor(Date.now() / 1000) - 90 * 86400,
+      since,
     }
   )
     .then(selfPaid)

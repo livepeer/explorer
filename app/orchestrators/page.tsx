@@ -29,8 +29,10 @@ import { cn } from "@/lib/cn";
 import { formatETH, formatLPT, formatNumber, shortAddress } from "@/lib/format";
 import { useOrchestrators, usePrices, useProtocol } from "@/lib/hooks/queries";
 import {
+  countedFeeShare,
   expectedApr,
   feeApr,
+  feeShareRaised,
   MIN_HISTORY,
   rankByYield,
 } from "@/lib/orchestrators/ranking";
@@ -181,6 +183,7 @@ const ESTIMATE_LPT = 1000;
 function AprValue({ o }: { o: Listed }) {
   if (o.realizedApr == null) return <>—</>;
   const fees = o.feeApr ?? 0;
+  const raised = o.feeApr != null && feeShareRaised(o);
   const total = o.realizedApr + fees;
   const expected = expectedApr(o);
   const lower = expected != null && expected < total - 0.05 ? expected : null;
@@ -194,12 +197,20 @@ function AprValue({ o }: { o: Listed }) {
             </span>
             {o.feeApr != null ? (
               <span>
-                Fees {o.feeApr.toFixed(1)}%, from the last 90 days at a{" "}
-                {pct(o.feeShare)} fee share, valued at today&apos;s ETH/LPT
+                Fees {o.feeApr.toFixed(1)}%, from the last 90 days at{" "}
+                {raised ? "the" : "a"} {pct(countedFeeShare(o))} fee share
+                {raised && " they were paid at"}, valued at today&apos;s ETH/LPT
                 price.
               </span>
             ) : (
               <span>Fees aren&apos;t counted: prices are unavailable.</span>
+            )}
+            {raised && (
+              <span>
+                Fee share raised to {pct(o.feeShare)}{" "}
+                {daysAgo(o.feeShareUpdateTimestamp)}: it counts as fees are paid
+                at it.
+              </span>
             )}
             {o.selfPaidFees90 > 0 && (
               <span>
@@ -624,9 +635,9 @@ function OrchestratorTable() {
         <p className="mt-3 text-ui-caption text-subtle-foreground">
           Ranked by what delegators earned: rewards over the last 30 rounds,
           adjusted down where an orchestrator has since raised its reward cut,
-          plus fees over the last 90 days at today&apos;s ETH/LPT price.
-          Near-ties go to the smaller orchestrator. Past yield doesn&apos;t
-          guarantee future yield.
+          plus fees over the last 90 days at the fee share they were paid at and
+          today&apos;s ETH/LPT price. Near-ties go to the smaller orchestrator.
+          Past yield doesn&apos;t guarantee future yield.
         </p>
       )}
     </>

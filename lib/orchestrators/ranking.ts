@@ -19,23 +19,42 @@ type Rankable = Pick<
   feeApr?: number | null;
 };
 
+type FeeShares = Pick<Orchestrator, "feeShare" | "paidFeeShare">;
+
+/**
+ * The fee share (%) its fee yield is counted at: the share its fees were
+ * actually paid out at, or today's when that is lower. Like the reward cut,
+ * a cut to delegators counts at once and a raise counts as it pays out, so
+ * setting a generous share doesn't re-price fees it was never applied to.
+ */
+export const countedFeeShare = (o: FeeShares) =>
+  Math.min(o.feeShare, o.paidFeeShare ?? o.feeShare);
+
+/** Today's fee share is above what its fees were paid out at: a raise. */
+export const feeShareRaised = (o: FeeShares) =>
+  o.feeShare - countedFeeShare(o) >= 0.5;
+
 /**
  * Fees delegators can expect, as an annualised % of stake: the last 90 days'
- * fees at today's fee share, less what the orchestrator paid itself, valued
- * in LPT at today's ETH/LPT price. Fees don't compound into stake, so it's
- * a simple rate.
+ * fees at the share they were paid out at (or today's, if lower), less what
+ * the orchestrator paid itself, valued in LPT at today's ETH/LPT price.
+ * Fees don't compound into stake, so it's a simple rate.
  */
 export function feeApr(
   o: Pick<
     Orchestrator,
-    "ninetyDayVolumeETH" | "selfPaidFees90" | "feeShare" | "totalStake"
+    | "ninetyDayVolumeETH"
+    | "selfPaidFees90"
+    | "feeShare"
+    | "paidFeeShare"
+    | "totalStake"
   >,
   /** LPT one ETH buys today */
   lptPerEth: number
 ) {
   if (o.totalStake <= 0) return 0;
   const fees = Math.max(0, o.ninetyDayVolumeETH - o.selfPaidFees90);
-  const toDelegators = fees * (o.feeShare / 100) * lptPerEth;
+  const toDelegators = fees * (countedFeeShare(o) / 100) * lptPerEth;
   return (toDelegators / o.totalStake) * (365 / 90) * 100;
 }
 

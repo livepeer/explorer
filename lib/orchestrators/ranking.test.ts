@@ -1,6 +1,12 @@
-import { rewardStats, selfPaid } from "@/lib/subgraph/network";
+import { paidFeeShare, rewardStats, selfPaid } from "@/lib/subgraph/network";
 
-import { feeApr, MIN_HISTORY, rankByYield } from "./ranking";
+import {
+  countedFeeShare,
+  feeApr,
+  feeShareRaised,
+  MIN_HISTORY,
+  rankByYield,
+} from "./ranking";
 
 const ROUND_SECONDS = 86400;
 const CUR = 1000;
@@ -107,6 +113,7 @@ describe("feeApr", () => {
     ninetyDayVolumeETH: 9,
     selfPaidFees90: 0,
     feeShare: 50,
+    paidFeeShare: 50,
     totalStake: 100_000,
   };
 
@@ -120,6 +127,30 @@ describe("feeApr", () => {
       feeApr({ ...base, ninetyDayVolumeETH: 3 }, 500),
       9
     );
+  });
+
+  it("doesn't credit a raised fee share before it has paid out", () => {
+    // Fees were paid out at 1%; the share went to 50% today.
+    const raised = { ...base, paidFeeShare: 1 };
+    expect(countedFeeShare(raised)).toBe(1);
+    expect(feeShareRaised(raised)).toBe(true);
+    expect(feeApr(raised, 500)).toBeCloseTo(
+      feeApr({ ...base, feeShare: 1, paidFeeShare: 1 }, 500),
+      9
+    );
+  });
+
+  it("counts a lowered fee share at once", () => {
+    const lowered = { ...base, feeShare: 10, paidFeeShare: 50 };
+    expect(countedFeeShare(lowered)).toBe(10);
+    expect(feeShareRaised(lowered)).toBe(false);
+    expect(feeApr(lowered, 500)).toBeCloseTo(feeApr(base, 500) / 5, 9);
+  });
+
+  it("falls back to today's share when payouts weren't read", () => {
+    const unread = { ...base, paidFeeShare: null };
+    expect(feeApr(unread, 500)).toBeCloseTo(feeApr(base, 500), 9);
+    expect(feeShareRaised(unread)).toBe(false);
   });
 
   it("lets fees separate orchestrators tied on rewards", () => {
@@ -140,6 +171,27 @@ describe("feeApr", () => {
       },
     ]);
     expect(ranked.map((x) => x.id)).toEqual(["busy", "idle"]);
+  });
+});
+
+describe("paidFeeShare", () => {
+  const pool = (fees: string, sharePct: number) => ({
+    fees,
+    feeShare: String(sharePct * 1e4),
+  });
+
+  it("weights each round's share by that round's fees", () => {
+    // 9 ETH at 1%, then 1 ETH at 50%: 0.59 ETH of 10 reached delegators.
+    expect(paidFeeShare([pool("9", 1), pool("1", 50)])).toBeCloseTo(5.9, 9);
+  });
+
+  it("is the share itself when it never changed", () => {
+    expect(paidFeeShare([pool("2", 25), pool("0.5", 25)])).toBeCloseTo(25, 9);
+  });
+
+  it("is unknown without fees", () => {
+    expect(paidFeeShare([])).toBeNull();
+    expect(paidFeeShare([pool("0", 50)])).toBeNull();
   });
 });
 
