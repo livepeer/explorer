@@ -70,6 +70,7 @@ type RawWindowPool = {
 };
 
 type RawFeePool = {
+  round: { id: string };
   fees: string;
   /** Fee share in force that round, ppm */
   feeShare: string;
@@ -524,6 +525,9 @@ const ORCHESTRATORS = /* GraphQL */ `
         cumulativeRewardFactor
       }
       feePools: pools(first: 200, where: { fees_gt: "0", round_: { startTimestamp_gte: $feesSince } }) {
+        round {
+          id
+        }
         fees
         feeShare
       }
@@ -603,12 +607,21 @@ export function rewardStats(
  * The fee share (%) fees were actually paid out at: each round's share
  * weighted by its fees. A share raised yesterday barely moves it, so a
  * promise isn't ranked as if it had been kept for 90 days.
+ *
+ * Fees it paid itself are taken out round by round, as they are from its
+ * fee total, so they can't weight the average toward the share they were
+ * paid at.
  */
-export function paidFeeShare(pools: RawFeePool[]) {
+export function paidFeeShare(
+  pools: RawFeePool[],
+  /** ETH it paid itself, by round id */
+  selfByRound?: Map<string, number>
+) {
   let fees = 0;
   let toDelegators = 0;
   for (const p of pools) {
-    const f = Number(p.fees);
+    const self = selfByRound?.get(p.round.id) ?? 0;
+    const f = Math.max(0, Number(p.fees) - self);
     fees += f;
     toDelegators += f * (Number(p.feeShare) / 1e6);
   }
@@ -672,6 +685,9 @@ const SELF_PAID_TICKETS = /* GraphQL */ `
     ) {
       id
       faceValue
+      round {
+        id
+      }
       sender {
         id
       }
@@ -685,20 +701,30 @@ const SELF_PAID_TICKETS = /* GraphQL */ `
 type RawSelfTicket = {
   id: string;
   faceValue: string;
+  round: Ref;
   sender: Ref;
   recipient: Ref;
 };
 
-/** ETH each address paid itself: tickets whose sender is the recipient. */
+/**
+ * ETH each address paid itself, by round id: tickets whose sender is the
+ * recipient. A ticket's fees go to the pool of the round it's redeemed in.
+ */
 export function selfPaid(rows: RawSelfTicket[]) {
-  const out = new Map<string, number>();
+  const out = new Map<string, Map<string, number>>();
   for (const t of rows) {
     const from = t.sender?.id;
     if (!from || from !== t.recipient?.id) continue;
-    out.set(from, (out.get(from) ?? 0) + Number(t.faceValue));
+    const byRound = out.get(from) ?? new Map<string, number>();
+    const round = t.round?.id ?? "";
+    byRound.set(round, (byRound.get(round) ?? 0) + Number(t.faceValue));
+    out.set(from, byRound);
   }
   return out;
 }
+
+const sum = (m: Map<string, number> | undefined) =>
+  m ? [...m.values()].reduce((a, b) => a + b, 0) : 0;
 
 export async function fetchOrchestrators(
   protocol: Protocol
@@ -725,10 +751,11 @@ export async function fetchOrchestrators(
     }
   )
     .then(selfPaid)
-    .catch(() => new Map<string, number>());
+    .catch(() => new Map<string, Map<string, number>>());
   return transcoders.map((t) => ({
     ...toOrchestrator(t, protocol.currentRound, protocol.roundSeconds),
-    selfPaidFees90: self.get(t.id) ?? 0,
+    selfPaidFees90: sum(self.get(t.id)),
+    paidFeeShare: t.feePools ? paidFeeShare(t.feePools, self.get(t.id)) : null,
   }));
 }
 

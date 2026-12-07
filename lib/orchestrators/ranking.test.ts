@@ -175,7 +175,9 @@ describe("feeApr", () => {
 });
 
 describe("paidFeeShare", () => {
-  const pool = (fees: string, sharePct: number) => ({
+  let n = 0;
+  const pool = (fees: string, sharePct: number, round = String(++n)) => ({
+    round: { id: round },
     fees,
     feeShare: String(sharePct * 1e4),
   });
@@ -189,6 +191,29 @@ describe("paidFeeShare", () => {
     expect(paidFeeShare([pool("2", 25), pool("0.5", 25)])).toBeCloseTo(25, 9);
   });
 
+  it("leaves out fees it paid itself, round by round", () => {
+    // 9 ETH from gateways at 1%, then 1 ETH it paid itself at 50%: only
+    // the 9 ETH reached delegators' pools, all at 1%.
+    const pools = [pool("9", 1, "10"), pool("1", 50, "11")];
+    expect(paidFeeShare(pools, new Map([["11", 1]]))).toBeCloseTo(1, 9);
+    // Its fee yield counts those 9 ETH at 1%, not at the 5.9% average.
+    const o = {
+      ninetyDayVolumeETH: 10,
+      selfPaidFees90: 1,
+      feeShare: 50,
+      paidFeeShare: paidFeeShare(pools, new Map([["11", 1]])),
+      totalStake: 100_000,
+    };
+    expect(feeApr(o, 500)).toBeCloseTo(
+      ((9 * 0.01 * 500) / 100_000) * (365 / 90) * 100,
+      9
+    );
+  });
+
+  it("is unknown when every fee was self-paid", () => {
+    expect(paidFeeShare([pool("1", 50, "7")], new Map([["7", 1]]))).toBeNull();
+  });
+
   it("is unknown without fees", () => {
     expect(paidFeeShare([])).toBeNull();
     expect(paidFeeShare([pool("0", 50)])).toBeNull();
@@ -196,10 +221,17 @@ describe("paidFeeShare", () => {
 });
 
 describe("selfPaid", () => {
-  it("totals only tickets an address sent to itself", () => {
-    const t = (id: string, from: string, to: string, eth: string) => ({
+  it("totals only tickets an address sent to itself, by round", () => {
+    const t = (
+      id: string,
+      from: string,
+      to: string,
+      eth: string,
+      round = "100"
+    ) => ({
       id,
       faceValue: eth,
+      round: { id: round },
       sender: { id: from },
       recipient: { id: to },
     });
@@ -207,8 +239,10 @@ describe("selfPaid", () => {
       t("1", "0xa", "0xa", "1.5"),
       t("2", "0xa", "0xb", "4"),
       t("3", "0xa", "0xa", "0.5"),
+      t("4", "0xa", "0xa", "2", "101"),
     ]);
-    expect(out.get("0xa")).toBe(2);
+    expect(out.get("0xa")?.get("100")).toBe(2);
+    expect(out.get("0xa")?.get("101")).toBe(2);
     expect(out.has("0xb")).toBe(false);
   });
 });
