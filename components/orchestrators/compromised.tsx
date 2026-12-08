@@ -190,7 +190,7 @@ export function ReplacesBadge({
   const entry = getReplacedOrchestrator(address);
   if (!entry) return null;
   return (
-    <Tooltip content="This is the operator's new address. The keys for the old one were compromised.">
+    <Tooltip content="This is the orchestrator's new address. The keys for its old one were compromised.">
       <Link
         href={`/orchestrators/${entry.address}`}
         className={cn(
@@ -234,7 +234,7 @@ export function MoveHerePrompt({
         <ShieldAlert className="mt-0.5 size-4 shrink-0 text-destructive" />
         <div className="flex min-w-0 flex-col gap-1">
           <p className="text-ui-body font-medium">
-            You&apos;re delegated to this operator&apos;s old address
+            You&apos;re delegated to this orchestrator&apos;s old address
           </p>
           <p className="text-ui-caption text-pretty text-muted-foreground">
             The keys for{" "}
