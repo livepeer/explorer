@@ -15,10 +15,13 @@ import {
   getReplacedOrchestrators,
 } from "@/lib/orchestrators/compromised";
 
-/** Its ENS name, else the name on record, else the address. */
+/**
+ * Its ENS name, else the address. No name is kept on record: an operator
+ * who moves their ENS name to the new address means it to leave this one.
+ */
 export function useCompromisedName(entry: CompromisedOrchestrator | undefined) {
   const { name } = useIdentity(entry?.address ?? null);
-  return name ?? entry?.name ?? shortAddress(entry?.address ?? "");
+  return name ?? shortAddress(entry?.address ?? "");
 }
 
 export function CompromisedBadge({

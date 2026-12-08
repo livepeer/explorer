@@ -294,7 +294,7 @@ function CompromisedDelegateBanner() {
               wallet.label ?? walletName ?? shortAddress(wallet.address)
             } is delegated to `
           : "Your orchestrator "}
-        {name ?? entry.name ?? shortAddress(entry.address)}
+        {name ?? shortAddress(entry.address)}
         {wallet ? ", which has been compromised. " : " has been compromised. "}
         <span className="font-medium underline underline-offset-4">
           {wallet ? "Move its stake" : "Move your stake"}
