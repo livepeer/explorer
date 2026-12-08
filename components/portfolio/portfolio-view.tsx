@@ -250,7 +250,7 @@ export function PortfolioView({
     // wallet delegated to it, each with the move to its new orchestrator.
     const out: Insight[] = [];
     // With several wallets, each row says whose stake its button moves.
-    const severalWallets = view.positions.length > 1;
+    const severalWallets = accounts.length > 1;
     for (const p of view.positions) {
       const compromised = getCompromisedOrchestrator(p.delegate);
       // Its operator's own stake isn't a delegation to warn about.

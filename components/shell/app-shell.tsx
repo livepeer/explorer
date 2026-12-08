@@ -257,14 +257,21 @@ function CompromisedDelegateBanner() {
   const { data } = usePortfolio(addresses);
   // The query keeps the last portfolio while the next one loads, and after
   // the last wallet is removed, so only wallets still in it count.
-  const entry = data?.accounts
-    .filter(
-      (a) =>
-        addresses.includes(a.id) && a.pendingStake > 0n && a.delegate !== a.id
-    )
-    .map((a) => getCompromisedOrchestrator(a.delegate))
-    .find(Boolean);
+  const affected = data?.accounts.find(
+    (a) =>
+      addresses.includes(a.id) &&
+      a.pendingStake > 0n &&
+      a.delegate !== a.id &&
+      getCompromisedOrchestrator(a.delegate)
+  );
+  const entry = getCompromisedOrchestrator(affected?.delegate);
   const { name } = useIdentity(entry?.address ?? null);
+  // With several wallets in the portfolio, say which one this is about.
+  const wallet =
+    accounts.length > 1
+      ? accounts.find((a) => a.address === affected?.id)
+      : undefined;
+  const { name: walletName } = useIdentity(wallet?.address ?? null);
   const href = entry ? `/orchestrators/${entry.address}` : "";
   // Its own page says so already, at length.
   if (!entry || pathname === href) return null;
@@ -276,10 +283,15 @@ function CompromisedDelegateBanner() {
     >
       <ShieldAlert className="size-3.5 shrink-0" />
       <span>
-        Your orchestrator {name ?? entry.name ?? shortAddress(entry.address)}{" "}
-        has been compromised.{" "}
+        {wallet
+          ? `${
+              wallet.label ?? walletName ?? shortAddress(wallet.address)
+            } is delegated to `
+          : "Your orchestrator "}
+        {name ?? entry.name ?? shortAddress(entry.address)}
+        {wallet ? ", which has been compromised. " : " has been compromised. "}
         <span className="font-medium underline underline-offset-4">
-          Move your stake
+          {wallet ? "Move its stake" : "Move your stake"}
         </span>
       </span>
     </Link>
