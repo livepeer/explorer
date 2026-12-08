@@ -12,7 +12,8 @@ import { Avatar, CopyButton, useIdentity } from "@/components/identity";
 import {
   CompromisedBadge,
   CompromisedBanner,
-  ReplacementBanner,
+  MoveHerePrompt,
+  ReplacesLine,
 } from "@/components/orchestrators/compromised";
 import { OrchestratorDelegators } from "@/components/orchestrators/delegators";
 import {
@@ -52,7 +53,10 @@ import {
   useProtocol,
 } from "@/lib/hooks/queries";
 import { usePortfolioAccounts } from "@/lib/hooks/watchlist";
-import { getCompromisedOrchestrator } from "@/lib/orchestrators/compromised";
+import {
+  getCompromisedOrchestrator,
+  getReplacedOrchestrator,
+} from "@/lib/orchestrators/compromised";
 import { TERMS } from "@/lib/orchestrators/terms";
 import { routeParam } from "@/lib/params";
 import type { OrchestratorDetail } from "@/lib/subgraph/network";
@@ -403,6 +407,9 @@ export default function OrchestratorPage() {
   const delegate = () => open({ kind: "delegate", to: address });
   // No new stake goes to a compromised orchestrator; undelegating stays.
   const compromised = getCompromisedOrchestrator(address);
+  // Still delegated to the compromised orchestrator this one replaces.
+  const delegatedToReplaced =
+    myStake > 0 && myDelegate === getReplacedOrchestrator(address)?.address;
 
   // Whether the header's Delegate button has scrolled up under the pinned
   // app header (56px + its 8px inset, plus a little room).
@@ -439,7 +446,9 @@ export default function OrchestratorPage() {
         }
         className="mb-6"
       />
-      <ReplacementBanner address={address} className="mb-6" />
+      {delegatedToReplaced && (
+        <MoveHerePrompt address={address} onMove={delegate} className="mb-6" />
+      )}
 
       <header className="mb-8 flex flex-col gap-5 md:flex-row md:items-center md:justify-between">
         <div className="flex min-w-0 items-center gap-4">
@@ -520,6 +529,7 @@ export default function OrchestratorPage() {
                 All activity <ArrowRight className="size-3" />
               </Link>
             </div>
+            <ReplacesLine address={address} />
           </div>
         </div>
         <div ref={actionsRef} className="flex gap-2">

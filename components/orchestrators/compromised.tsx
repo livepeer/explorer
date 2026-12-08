@@ -1,6 +1,6 @@
 "use client";
 
-import { Info, ShieldAlert } from "lucide-react";
+import { ShieldAlert } from "lucide-react";
 import Link from "next/link";
 
 import { useIdentity } from "@/components/identity";
@@ -168,8 +168,19 @@ export function CompromisedBanner({
   );
 }
 
-/** On the new orchestrator, so delegators can tell it is the right one. */
-export function ReplacementBanner({
+/** The compromised orchestrator's name, with its address to tell it apart. */
+function ReplacedName({ entry }: { entry: CompromisedOrchestrator }) {
+  const name = useCompromisedName(entry);
+  const short = shortAddress(entry.address);
+  return <>{name === short ? short : `${name} (${short})`}</>;
+}
+
+/**
+ * A line in the new orchestrator's header saying which address it replaces,
+ * so delegators can tell it is the right one. Quiet: most visitors were
+ * never delegated to the old one.
+ */
+export function ReplacesLine({
   address,
   className,
 }: {
@@ -177,33 +188,74 @@ export function ReplacementBanner({
   className?: string;
 }) {
   const entry = getReplacedOrchestrator(address);
-  const name = useCompromisedName(entry);
   if (!entry) return null;
   return (
-    <div
-      role="note"
+    <p
       className={cn(
-        "flex items-start gap-3 rounded-md border border-hairline bg-hover px-4 py-3",
+        "text-ui-caption text-pretty text-muted-foreground",
         className
       )}
     >
-      <Info className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-      <div className="flex min-w-0 flex-col gap-1">
-        <p className="text-ui-body font-medium">
-          Replaces a compromised orchestrator
-        </p>
-        <p className="text-ui-caption text-pretty text-muted-foreground">
-          This is the new orchestrator from the operator of{" "}
-          <Link
-            href={`/orchestrators/${entry.address}`}
-            className="text-foreground underline underline-offset-4"
-          >
-            {name} ({shortAddress(entry.address)})
-          </Link>
-          , whose keys were compromised. If you were delegated there, you can
-          switch your stake here.
-        </p>
+      New address for{" "}
+      <Link
+        href={`/orchestrators/${entry.address}`}
+        className="underline decoration-muted-foreground/40 underline-offset-4 hover:text-foreground"
+      >
+        <ReplacedName entry={entry} />
+      </Link>
+      , whose keys were compromised
+    </p>
+  );
+}
+
+/**
+ * On the new orchestrator, for a wallet still delegated to the compromised
+ * one it replaces: one click opens the switch to this orchestrator.
+ */
+export function MoveHerePrompt({
+  address,
+  onMove,
+  className,
+}: {
+  address: string;
+  onMove: () => void;
+  className?: string;
+}) {
+  const entry = getReplacedOrchestrator(address);
+  if (!entry) return null;
+  return (
+    <div
+      role="alert"
+      className={cn(
+        "flex flex-col gap-3 rounded-md border border-hairline bg-hover px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6",
+        className
+      )}
+    >
+      <div className="flex min-w-0 items-start gap-3">
+        <ShieldAlert className="mt-0.5 size-4 shrink-0 text-destructive" />
+        <div className="flex min-w-0 flex-col gap-1">
+          <p className="text-ui-body font-medium">
+            You&apos;re delegated to this operator&apos;s old address
+          </p>
+          <p className="text-ui-caption text-pretty text-muted-foreground">
+            The keys for{" "}
+            <span className="text-foreground">
+              <ReplacedName entry={entry} />
+            </span>{" "}
+            were compromised. It is strongly recommended that you move your
+            stake here as soon as possible: it takes one transaction and there
+            is no waiting period.
+          </p>
+        </div>
       </div>
+      <Button
+        size="sm"
+        variant="primary"
+        onClick={onMove}
+        className="shrink-0 self-start sm:self-center"
+      >
+        Move stake here
+      </Button>
     </div>
   );
 }
