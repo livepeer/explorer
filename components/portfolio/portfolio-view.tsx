@@ -74,13 +74,13 @@ import {
 import { OpenVotes, useVoteInsights } from "./vote-insights";
 import { WithdrawFees } from "./withdraw-fees";
 
-/** "3 wallets", or "2 delegations · 3 wallets" when some have none. */
 /** A wallet as the portfolio calls it: its label, ENS name or address. */
 function WalletName({ account }: { account: PortfolioAccount }) {
   const { name } = useIdentity(account.address);
   return <>{account.label ?? name ?? shortAddress(account.address)}</>;
 }
 
+/** "3 wallets", or "2 delegations · 3 wallets" when some have none. */
 function delegationCount(delegations: number, wallets: number) {
   const w = `${wallets} wallet${wallets === 1 ? "" : "s"}`;
   if (delegations === wallets) return w;

@@ -59,27 +59,36 @@ export const resolveEntries = (
         : entry.newAddress.toLowerCase(),
   }));
 
-const entries = resolveEntries(
-  COMPROMISED_ORCHESTRATORS,
-  process.env.NODE_ENV === "production"
-);
-
-export const getCompromisedOrchestrator = (
-  address: string | null | undefined
-): CompromisedOrchestrator | undefined => {
-  if (!address) return undefined;
-  const id = address.toLowerCase();
-  return entries.find((entry) => entry.address === id);
-};
-
 /**
- * The compromised orchestrators that `address` replaces. Several can share
- * one new address.
+ * The lookups over a list of entries. The Explorer uses the ones below, over
+ * the list above; tests build their own, so editing the list never breaks them.
  */
-export const getReplacedOrchestrators = (
-  address: string | null | undefined
-): CompromisedOrchestrator[] => {
-  if (!address) return [];
-  const id = address.toLowerCase();
-  return entries.filter((entry) => entry.newAddress === id);
-};
+export const createRegistry = (entries: CompromisedOrchestrator[]) => ({
+  getCompromisedOrchestrator: (
+    address: string | null | undefined
+  ): CompromisedOrchestrator | undefined => {
+    if (!address) return undefined;
+    const id = address.toLowerCase();
+    return entries.find((entry) => entry.address === id);
+  },
+
+  /**
+   * The compromised orchestrators that `address` replaces. Several can share
+   * one new address.
+   */
+  getReplacedOrchestrators: (
+    address: string | null | undefined
+  ): CompromisedOrchestrator[] => {
+    if (!address) return [];
+    const id = address.toLowerCase();
+    return entries.filter((entry) => entry.newAddress === id);
+  },
+});
+
+export const { getCompromisedOrchestrator, getReplacedOrchestrators } =
+  createRegistry(
+    resolveEntries(
+      COMPROMISED_ORCHESTRATORS,
+      process.env.NODE_ENV === "production"
+    )
+  );

@@ -1,22 +1,38 @@
 import {
-  getCompromisedOrchestrator,
-  getReplacedOrchestrators,
+  createRegistry,
   isPlaceholderAddress,
   resolveEntries,
 } from "./compromised";
 
-const PEPENODE = "0xbc144f1a34f5b858900413d35bfb7cb6b3b0d65b";
-const XODEAPP = "0xd00354656922168815fcd1e51cbddb9e359e3c7f";
-const XODEAPP_NEW = "0x6235893e330df8b16bcfbc64475283bbe28d8948";
-const OPEN_POOL = "0x5263e0ce3a97b634d8828ce4337ad0f70b30b077";
-const VIDEO_MINER = "0xb1c579757622d8ca7bd42542cb0325de1c8e1f8d";
-const OPEN_POOL_NEW = "0x1c685f6016b3c2ae66c63a779626025b2ba1193b";
+// Fixtures, not the live list: updating the registry must not need a test edit.
+const UNANNOUNCED = "0xaaa0000000000000000000000000000000000001";
+const MOVED = "0xaaa0000000000000000000000000000000000002";
+const MOVED_NEW = "0xbbb0000000000000000000000000000000000002";
+const SHARED_A = "0xaaa0000000000000000000000000000000000003";
+const SHARED_B = "0xaaa0000000000000000000000000000000000004";
+const SHARED_NEW = "0xbbb0000000000000000000000000000000000003";
+
+const { getCompromisedOrchestrator, getReplacedOrchestrators } = createRegistry(
+  resolveEntries(
+    [
+      { address: UNANNOUNCED, newAddress: null },
+      // Mixed case, as a checksummed address would be entered.
+      {
+        address: MOVED.toUpperCase().replace("0X", "0x"),
+        newAddress: MOVED_NEW.toUpperCase().replace("0X", "0x"),
+      },
+      { address: SHARED_A, newAddress: SHARED_NEW },
+      { address: SHARED_B, newAddress: SHARED_NEW },
+    ],
+    true
+  )
+);
 
 describe("compromisedOrchestrators", () => {
   it("finds a compromised orchestrator regardless of address casing", () => {
-    expect(getCompromisedOrchestrator(PEPENODE)?.address).toBe(PEPENODE);
-    expect(getCompromisedOrchestrator(PEPENODE.toUpperCase())?.address).toBe(
-      PEPENODE
+    expect(getCompromisedOrchestrator(MOVED)?.address).toBe(MOVED);
+    expect(getCompromisedOrchestrator(MOVED.toUpperCase())?.address).toBe(
+      MOVED
     );
   });
 
@@ -24,32 +40,31 @@ describe("compromisedOrchestrators", () => {
     expect(
       getCompromisedOrchestrator("0x0000000000000000000000000000000000000001")
     ).toBeUndefined();
+    expect(getCompromisedOrchestrator(MOVED_NEW)).toBeUndefined();
     expect(getCompromisedOrchestrator(undefined)).toBeUndefined();
     expect(getReplacedOrchestrators(null)).toEqual([]);
+    expect(getReplacedOrchestrators(MOVED)).toEqual([]);
   });
 
   it("maps a new address back to the orchestrator it replaces", () => {
-    const entry = getCompromisedOrchestrator(XODEAPP);
-    expect(entry?.newAddress).toBe(XODEAPP_NEW);
-    expect(getReplacedOrchestrators(XODEAPP_NEW).map((e) => e.address)).toEqual(
-      [XODEAPP]
-    );
+    expect(getCompromisedOrchestrator(MOVED)?.newAddress).toBe(MOVED_NEW);
+    expect(getReplacedOrchestrators(MOVED_NEW).map((e) => e.address)).toEqual([
+      MOVED,
+    ]);
     expect(
-      getReplacedOrchestrators(XODEAPP_NEW.toUpperCase()).map((e) => e.address)
-    ).toEqual([XODEAPP]);
+      getReplacedOrchestrators(MOVED_NEW.toUpperCase()).map((e) => e.address)
+    ).toEqual([MOVED]);
   });
 
   it("maps a shared new address back to every orchestrator it replaces", () => {
-    expect(getCompromisedOrchestrator(VIDEO_MINER)?.newAddress).toBe(
-      OPEN_POOL_NEW
-    );
-    expect(
-      getReplacedOrchestrators(OPEN_POOL_NEW).map((e) => e.address)
-    ).toEqual([OPEN_POOL, VIDEO_MINER]);
+    expect(getReplacedOrchestrators(SHARED_NEW).map((e) => e.address)).toEqual([
+      SHARED_A,
+      SHARED_B,
+    ]);
   });
 
   it("has no new address until the operator announces one", () => {
-    expect(getCompromisedOrchestrator(PEPENODE)?.newAddress).toBeNull();
+    expect(getCompromisedOrchestrator(UNANNOUNCED)?.newAddress).toBeNull();
   });
 
   it("never offers a placeholder new address in production", () => {
@@ -82,6 +97,6 @@ describe("compromisedOrchestrators", () => {
     expect(
       isPlaceholderAddress("0x00000000000000000000000000000000000000a1")
     ).toBe(true);
-    expect(isPlaceholderAddress(PEPENODE)).toBe(false);
+    expect(isPlaceholderAddress(UNANNOUNCED)).toBe(false);
   });
 });
