@@ -31,6 +31,17 @@ const COMPROMISED_ORCHESTRATORS: CompromisedOrchestrator[] = [
     name: "open-pool.eth",
     newAddress: "0x1C685f6016b3C2aE66c63a779626025B2BA1193b",
   },
+  {
+    address: "0x4a43b1d7e6227c8b0512e413f406555647ff7bdb",
+    name: "ftkstaking.eth",
+    newAddress: "0xde293a6fc5a2b4be75f62f1fc5b8f0a631eb5361",
+  },
+  {
+    // Moved to the same new orchestrator as open-pool.eth.
+    address: "0xb1c579757622d8ca7bd42542cb0325de1c8e1f8d",
+    name: "video-miner.eth",
+    newAddress: "0x1c685f6016b3c2ae66c63a779626025b2ba1193b",
+  },
 ];
 
 /** Placeholder addresses stand in until the real one is confirmed. */
@@ -68,11 +79,14 @@ export const getCompromisedOrchestrator = (
   return entries.find((entry) => entry.address === id);
 };
 
-/** The compromised orchestrator that `address` replaces, if any. */
-export const getReplacedOrchestrator = (
+/**
+ * The compromised orchestrators that `address` replaces. Several can share
+ * one new address.
+ */
+export const getReplacedOrchestrators = (
   address: string | null | undefined
-): CompromisedOrchestrator | undefined => {
-  if (!address) return undefined;
+): CompromisedOrchestrator[] => {
+  if (!address) return [];
   const id = address.toLowerCase();
-  return entries.find((entry) => entry.newAddress === id);
+  return entries.filter((entry) => entry.newAddress === id);
 };

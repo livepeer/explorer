@@ -55,7 +55,7 @@ import {
 import { usePortfolioAccounts } from "@/lib/hooks/watchlist";
 import {
   getCompromisedOrchestrator,
-  getReplacedOrchestrator,
+  getReplacedOrchestrators,
 } from "@/lib/orchestrators/compromised";
 import { TERMS } from "@/lib/orchestrators/terms";
 import { routeParam } from "@/lib/params";
@@ -409,7 +409,11 @@ export default function OrchestratorPage() {
   const compromised = getCompromisedOrchestrator(address);
   // Still delegated to the compromised orchestrator this one replaces.
   const delegatedToReplaced =
-    myStake > 0 && myDelegate === getReplacedOrchestrator(address)?.address;
+    myStake > 0
+      ? getReplacedOrchestrators(address).find(
+          (entry) => entry.address === myDelegate
+        )
+      : undefined;
 
   // Whether the header's Delegate button has scrolled up under the pinned
   // app header (56px + its 8px inset, plus a little room).
@@ -447,7 +451,11 @@ export default function OrchestratorPage() {
         className="mb-6"
       />
       {delegatedToReplaced && (
-        <MoveHerePrompt address={address} onMove={delegate} className="mb-6" />
+        <MoveHerePrompt
+          entry={delegatedToReplaced}
+          onMove={delegate}
+          className="mb-6"
+        />
       )}
 
       <header className="mb-8 flex flex-col gap-5 md:flex-row md:items-center md:justify-between">

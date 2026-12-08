@@ -12,7 +12,7 @@ import { shortAddress } from "@/lib/format";
 import {
   type CompromisedOrchestrator,
   getCompromisedOrchestrator,
-  getReplacedOrchestrator,
+  getReplacedOrchestrators,
 } from "@/lib/orchestrators/compromised";
 
 /** Its ENS name, else the name on record, else the address. */
@@ -187,41 +187,47 @@ export function ReplacesBadge({
   address: string;
   className?: string;
 }) {
-  const entry = getReplacedOrchestrator(address);
-  if (!entry) return null;
+  const replaced = getReplacedOrchestrators(address);
+  if (!replaced.length) return null;
   return (
-    <Tooltip content="This is the orchestrator's new address. The keys for its old one were compromised.">
-      <Link
-        href={`/orchestrators/${entry.address}`}
-        className={cn(
-          badgeVariants({ tone: "outline" }),
-          "gap-1 transition-colors hover:bg-hover",
-          className
-        )}
-      >
-        <Replace className="size-3 text-muted-foreground" />
-        Replaces{" "}
-        <span className="font-mono">{shortAddress(entry.address)}</span>
-      </Link>
-    </Tooltip>
+    <>
+      {replaced.map((entry) => (
+        <Tooltip
+          key={entry.address}
+          content="This is the orchestrator's new address. The keys for its old one were compromised."
+        >
+          <Link
+            href={`/orchestrators/${entry.address}`}
+            className={cn(
+              badgeVariants({ tone: "outline" }),
+              "gap-1 transition-colors hover:bg-hover",
+              className
+            )}
+          >
+            <Replace className="size-3 text-muted-foreground" />
+            Replaces{" "}
+            <span className="font-mono">{shortAddress(entry.address)}</span>
+          </Link>
+        </Tooltip>
+      ))}
+    </>
   );
 }
 
 /**
- * On the new orchestrator, for a wallet still delegated to the compromised
- * one it replaces: one click opens the switch to this orchestrator.
+ * On the new orchestrator, for a wallet still delegated to `entry`, a
+ * compromised one it replaces: one click opens the switch to this
+ * orchestrator.
  */
 export function MoveHerePrompt({
-  address,
+  entry,
   onMove,
   className,
 }: {
-  address: string;
+  entry: CompromisedOrchestrator;
   onMove: () => void;
   className?: string;
 }) {
-  const entry = getReplacedOrchestrator(address);
-  if (!entry) return null;
   return (
     <div
       role="alert"
