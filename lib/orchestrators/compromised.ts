@@ -31,7 +31,7 @@ const COMPROMISED_ORCHESTRATORS: CompromisedOrchestrator[] = [
     newAddress: "0xde293a6fc5a2b4be75f62f1fc5b8f0a631eb5361",
   },
   {
-    // Moved to the same new orchestrator as the entry above.
+    // Shares its new address with 0x5263…b077: both moved to one orchestrator.
     address: "0xb1c579757622d8ca7bd42542cb0325de1c8e1f8d",
     newAddress: "0x1c685f6016b3c2ae66c63a779626025b2ba1193b",
   },
