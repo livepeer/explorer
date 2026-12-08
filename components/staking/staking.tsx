@@ -1795,7 +1795,8 @@ function StakingFlow({
       // same orchestrator adds nothing to it.)
       const landsCompromised =
         landsWith != null &&
-        landsWith !== action.delegate.toLowerCase() &&
+        // Read live: the sender may have switched since this opened.
+        landsWith !== (currentDelegate ?? action.delegate).toLowerCase() &&
         Boolean(getCompromisedOrchestrator(landsWith));
       canRun =
         canRun &&
