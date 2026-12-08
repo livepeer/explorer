@@ -9,7 +9,11 @@
 export type CompromisedOrchestrator = {
   /** The compromised address, lowercase. */
   address: string;
-  /** Name shown when the ENS name cannot be resolved. */
+  /**
+   * Name shown when the address has no ENS name. Kept here because an
+   * operator who points their ENS name at the new address leaves the old one
+   * unnamed, and delegators know the orchestrator by its name.
+   */
   name: string;
   /** The operator's new address, lowercase, or null if not announced yet. */
   newAddress: string | null;
