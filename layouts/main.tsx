@@ -1,5 +1,6 @@
 import AppBar from "@components/AppBar";
 import BetaBanner from "@components/BetaBanner";
+import { CompromisedDelegateWarning } from "@components/CompromisedOrchestrator";
 import Drawer from "@components/Drawer";
 import Hamburger from "@components/Hamburger";
 import InactiveWarning from "@components/InactiveWarning";
@@ -757,6 +758,9 @@ const Layout = ({ children, title = "Livepeer Explorer" }) => {
                   }}
                 >
                   <Box css={{ width: "100%" }}>
+                    {!asPath.includes("/migrate") && accountAddress && (
+                      <CompromisedDelegateWarning />
+                    )}
                     {!asPath.includes("/migrate") && accountAddress && (
                       <InactiveWarning />
                     )}
