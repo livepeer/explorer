@@ -1,6 +1,8 @@
+import { CompromisedOrchestratorNotice } from "@components/CompromisedOrchestrator";
 import LptValue from "@components/LptValue";
 import { trackVercelAnalyticsEvent } from "@lib/analytics";
 import { EnsIdentity } from "@lib/api/types/get-ens";
+import { getCompromisedOrchestrator } from "@lib/compromisedOrchestrators";
 import { Box, Card, Flex, Text } from "@livepeer/design-system";
 import { fromWei } from "@utils/web3";
 import { AccountQueryResult, OrchestratorsSortedQueryResult } from "apollo";
@@ -71,6 +73,10 @@ const Index = ({
     () => !isMyTranscoder && isDelegated,
     [isMyTranscoder, isDelegated]
   );
+  // No new stake goes to a compromised orchestrator. Undelegating still works.
+  const isDelegationBlocked =
+    selectedStakingAction === "delegate" &&
+    Boolean(getCompromisedOrchestrator(transcoder?.id));
   const currentPendingStake =
     pendingFeesAndStake?.pendingStake == null
       ? null
@@ -144,7 +150,9 @@ const Index = ({
           </TabList>
         </Tabs>
 
-        {isTransferStake ? (
+        {isDelegationBlocked ? (
+          <CompromisedOrchestratorNotice address={transcoder?.id} compact />
+        ) : isTransferStake ? (
           <>
             <Card
               css={{
@@ -221,22 +229,24 @@ const Index = ({
             <ProjectionBox action={selectedStakingAction} />
           </>
         )}
-        <Footer
-          reset={resetForm}
-          data={{
-            isTransferStake: isTransferStake || false,
-            isMyTranscoder,
-            isDelegated: isDelegated || false,
-            transcoders,
-            currentRound: protocol?.currentRound,
-            account,
-            delegator,
-            transcoder,
-            action: selectedStakingAction,
-            amount,
-            isWrongRouteChain,
-          }}
-        />
+        {!isDelegationBlocked && (
+          <Footer
+            reset={resetForm}
+            data={{
+              isTransferStake: isTransferStake || false,
+              isMyTranscoder,
+              isDelegated: isDelegated || false,
+              transcoders,
+              currentRound: protocol?.currentRound,
+              account,
+              delegator,
+              transcoder,
+              action: selectedStakingAction,
+              amount,
+              isWrongRouteChain,
+            }}
+          />
+        )}
       </Box>
     </Box>
   );

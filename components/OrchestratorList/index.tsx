@@ -4,6 +4,7 @@ import PopoverLink from "@components/PopoverLink";
 import Table from "@components/Table";
 import { bondingManager } from "@lib/api/abis/main/BondingManager";
 import { AVERAGE_L1_BLOCK_TIME } from "@lib/chains";
+import { getCompromisedOrchestrator } from "@lib/compromisedOrchestrators";
 import dayjs from "@lib/dayjs";
 import {
   calculateROI,
@@ -374,6 +375,20 @@ const OrchestratorList = ({
                     <Box css={{ fontWeight: 600 }}>
                       {formatAddress(row.values.id)}
                     </Box>
+                  )}
+                  {getCompromisedOrchestrator(row.values.id) && (
+                    <ExplorerTooltip
+                      multiline
+                      content="This orchestrator's keys were compromised. Delegating to it is strongly discouraged."
+                    >
+                      <Badge
+                        size="2"
+                        variant="red"
+                        css={{ marginLeft: "$2", fontSize: "$2" }}
+                      >
+                        Compromised
+                      </Badge>
+                    </ExplorerTooltip>
                   )}
                   {/* {(row?.original?.daysSinceChangeParams ??
                       Number.MAX_VALUE) < 30 && (

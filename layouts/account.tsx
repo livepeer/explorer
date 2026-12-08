@@ -1,5 +1,9 @@
 import BottomDrawer from "@components/BottomDrawer";
 import BroadcastingView from "@components/BroadcastingView";
+import {
+  CompromisedOrchestratorNotice,
+  ReplacementOrchestratorNotice,
+} from "@components/CompromisedOrchestrator";
 import DelegatorsView from "@components/DelegatorsView";
 import HistoryView from "@components/HistoryView";
 import HorizontalScrollContainer from "@components/HorizontalScrollContainer";
@@ -215,6 +219,18 @@ const AccountLayout = ({
             },
           }}
         >
+          {/* A delegator of this orchestrator already gets the site-wide alert;
+              its own operator does not. */}
+          {(!isMyDelegate || isMyAccount) && (
+            <CompromisedOrchestratorNotice
+              address={accountId}
+              css={{ marginBottom: "$4" }}
+            />
+          )}
+          <ReplacementOrchestratorNotice
+            address={accountId}
+            css={{ marginBottom: "$4" }}
+          />
           <Profile
             isActive={isActive}
             account={query?.account?.toString() ?? ""}
