@@ -2,9 +2,12 @@ import { decimalToWei } from "@/lib/format";
 import {
   type AccountState,
   computePortfolio,
+  type EarningsClaim,
+  type EventOrder,
   PoolHistory,
   type PoolPoint,
   type PortfolioResult,
+  type RewardCall,
   type RoundPoint,
   type Snapshot,
 } from "@/lib/portfolio/compute";
@@ -34,7 +37,6 @@ export type RawDelegator = {
   unbonded: string;
   fees: string;
   withdrawnFees: string;
-  shares: string;
   startRound: string;
   lastClaimRound: { id: string } | null;
   delegate: {
@@ -68,7 +70,6 @@ const DELEGATORS = /* GraphQL */ `
       unbonded
       fees
       withdrawnFees
-      shares
       startRound
       lastClaimRound {
         id
@@ -117,9 +118,65 @@ const SNAPSHOTS = /* GraphQL */ `
       round {
         id
       }
-      shares
       bondedAmount
       timestamp
+    }
+  }
+`;
+
+// The contract emits EarningsClaimed with no delegate when a wallet without
+// one bonds. Nothing is claimed, and the subgraph has no transcoder for the
+// zero address, so reading `delegate` on one would fail the whole query.
+const EARNINGS_CLAIMS = /* GraphQL */ `
+  query EarningsClaims($ids: [String!]!, $first: Int!, $lastId: String!) {
+    earningsClaimedEvents(
+      where: {
+        delegator_in: $ids
+        delegate_not: "0x0000000000000000000000000000000000000000"
+        id_gt: $lastId
+      }
+      first: $first
+      orderBy: id
+    ) {
+      id
+      delegator {
+        id
+      }
+      delegate {
+        id
+      }
+      round {
+        id
+      }
+      rewardTokens
+      fees
+      transaction {
+        blockNumber
+      }
+    }
+  }
+`;
+
+// An orchestrator's reward calls in the rounds its delegators claimed in.
+const REWARD_CALLS = /* GraphQL */ `
+  query RewardCalls(
+    $delegate: String!
+    $rounds: [String!]!
+    $first: Int!
+    $lastId: String!
+  ) {
+    rewardEvents(
+      where: { delegate: $delegate, round_in: $rounds, id_gt: $lastId }
+      first: $first
+      orderBy: id
+    ) {
+      id
+      round {
+        id
+      }
+      transaction {
+        blockNumber
+      }
     }
   }
 `;
@@ -272,9 +329,24 @@ type RawSnapshot = {
   delegator: { id: string };
   delegate: { id: string } | null;
   round: { id: string };
-  shares: string;
   bondedAmount: string;
   timestamp: number;
+};
+
+type RawEarningsClaim = {
+  id: string;
+  delegator: { id: string };
+  delegate: { id: string };
+  round: { id: string };
+  rewardTokens: string;
+  fees: string;
+  transaction: { blockNumber: string };
+};
+
+type RawRewardCall = {
+  id: string;
+  round: { id: string };
+  transaction: { blockNumber: string };
 };
 
 type RawPool = {
@@ -326,6 +398,54 @@ export const toPoolPoint = (p: RawPool): PoolPoint => ({
   fees: decimalToWei(p.fees),
 });
 
+/** Event ids are `<transaction hash>-<log index in the block>`. */
+export const toEventOrder = (e: {
+  id: string;
+  transaction: { blockNumber: string };
+}): EventOrder => ({
+  block: Number(e.transaction.blockNumber),
+  logIndex: Number(e.id.slice(e.id.lastIndexOf("-") + 1)),
+});
+
+/** The accounts' claims, and the reward calls to order them against. */
+async function fetchEarningsClaims(ids: string[]) {
+  const raw = await paginate<RawEarningsClaim>(
+    EARNINGS_CLAIMS,
+    "earningsClaimedEvents",
+    { ids }
+  );
+  const claims: EarningsClaim[] = raw.map((c) => ({
+    account: c.delegator.id,
+    delegate: c.delegate.id,
+    round: Number(c.round.id),
+    order: toEventOrder(c),
+    rewards: decimalToWei(c.rewardTokens),
+    fees: decimalToWei(c.fees),
+  }));
+  const claimedIn = new Map<string, Set<string>>();
+  for (const c of raw) {
+    const rounds = claimedIn.get(c.delegate.id) ?? new Set();
+    claimedIn.set(c.delegate.id, rounds.add(c.round.id));
+  }
+  const rewardCalls: RewardCall[] = (
+    await Promise.all(
+      [...claimedIn].map(async ([delegate, rounds]) => {
+        const calls = await paginate<RawRewardCall>(
+          REWARD_CALLS,
+          "rewardEvents",
+          { delegate, rounds: [...rounds] }
+        );
+        return calls.map((c) => ({
+          delegate,
+          round: Number(c.round.id),
+          order: toEventOrder(c),
+        }));
+      })
+    )
+  ).flat();
+  return { claims, rewardCalls };
+}
+
 export async function fetchPortfolio(
   addresses: string[]
 ): Promise<PortfolioData> {
@@ -336,6 +456,7 @@ export async function fetchPortfolio(
     rawSnapshots,
     rawTransfers,
     { claims, migrations },
+    earnings,
   ] = await Promise.all([
     querySubgraph<{
       protocol: { currentRound: { id: string } };
@@ -347,6 +468,7 @@ export async function fetchPortfolio(
       ? paginate<RawTransfer>(TRANSFERS, "transferBondEvents", { ids })
       : Promise.resolve([]),
     fetchClaims(ids),
+    fetchEarningsClaims(ids),
   ]);
 
   const currentRound = Number(protocol.currentRound.id);
@@ -362,9 +484,7 @@ export async function fetchPortfolio(
     account: s.delegator.id,
     delegate: s.delegate?.id ?? null,
     round: Number(s.round.id),
-    shares: BigInt(s.shares),
     bondedAmount: decimalToWei(s.bondedAmount),
-    timestamp: s.timestamp,
   }));
 
   // Every orchestrator any account has ever been bonded to.
@@ -409,7 +529,7 @@ export async function fetchPortfolio(
   const accounts: AccountState[] = delegators.map((d) => ({
     id: d.id,
     delegate: d.delegate?.id ?? null,
-    shares: BigInt(d.shares || "0"),
+    bondedAmount: decimalToWei(d.bondedAmount),
     fees: decimalToWei(d.fees),
     lastClaimRound: Number(d.lastClaimRound?.id ?? d.startRound),
     pendingRewardCommission:
@@ -421,7 +541,9 @@ export async function fetchPortfolio(
   const pools = new Map(poolEntries);
   const result = computePortfolio({
     accounts,
-    snapshots: [...preClaimSnapshots(histories, pools), ...snapshots],
+    snapshots: [...preClaimSnapshots(histories), ...snapshots],
+    claims: earnings.claims,
+    rewardCalls: earnings.rewardCalls,
     pools,
     rounds,
   });
