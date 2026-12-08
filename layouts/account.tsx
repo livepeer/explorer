@@ -219,8 +219,9 @@ const AccountLayout = ({
             },
           }}
         >
-          {/* A delegator of this orchestrator already gets the site-wide alert. */}
-          {!isMyDelegate && (
+          {/* A delegator of this orchestrator already gets the site-wide alert;
+              its own operator does not. */}
+          {(!isMyDelegate || isMyAccount) && (
             <CompromisedOrchestratorNotice
               address={accountId}
               css={{ marginBottom: "$4" }}

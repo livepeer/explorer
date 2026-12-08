@@ -1,4 +1,5 @@
 import LptValue from "@components/LptValue";
+import { getCompromisedOrchestrator } from "@lib/compromisedOrchestrators";
 import { Box, Card, Flex, Heading, Text } from "@livepeer/design-system";
 import { formatAddress } from "@utils/web3";
 import { UnbondingLock } from "apollo";
@@ -11,6 +12,18 @@ import DelegationReview from "../DelegationReview";
 import Redelegate from "../Redelegate";
 import RedelegateFromUndelegated from "../RedelegateFromUndelegated";
 import WithdrawStake from "../WithdrawStake";
+
+/** In place of Redelegate when it would return stake to a compromised orchestrator. */
+const RebondBlocked = () => (
+  <Text
+    variant="neutral"
+    size="1"
+    css={{ maxWidth: 220, "@bp2": { marginRight: "$3", textAlign: "right" } }}
+  >
+    The Explorer no longer offers redelegating to this orchestrator: its keys
+    were compromised.
+  </Text>
+);
 
 const Index = ({ delegator, transcoders, currentRound, isMyAccount }) => {
   const isBonded = !!delegator.delegate;
@@ -52,14 +65,18 @@ const Index = ({ delegator, transcoders, currentRound, isMyAccount }) => {
           {pendingStakeTransactions.map((lock) => {
             const roundsLeft =
               +lock.withdrawRound - parseInt(currentRound.id, 10);
+            // Where redelegating would put the stake back.
+            const rebondTarget = isBonded
+              ? delegator.delegate.id
+              : lock.delegate.id;
             const newActiveSetOrder = simulateNewActiveSetOrder({
               action: "delegate",
               transcoders: JSON.parse(JSON.stringify(transcoders)),
               amount: parseEther(lock.amount),
-              newDelegate: isBonded ? delegator.delegate.id : lock.delegate.id,
+              newDelegate: rebondTarget,
             });
             const { newPosPrev, newPosNext } = getHint(
-              isBonded ? delegator.delegate.id : lock.delegate.id,
+              rebondTarget,
               newActiveSetOrder
             );
             return (
@@ -119,7 +136,9 @@ const Index = ({ delegator, transcoders, currentRound, isMyAccount }) => {
                           },
                         }}
                       >
-                        {isBonded ? (
+                        {getCompromisedOrchestrator(rebondTarget) ? (
+                          <RebondBlocked />
+                        ) : isBonded ? (
                           <Redelegate
                             unbondingLockId={lock.unbondingLockId}
                             newPosPrev={newPosPrev}
@@ -166,14 +185,18 @@ const Index = ({ delegator, transcoders, currentRound, isMyAccount }) => {
           </Heading>
           {!pendingStakeTransactions.length && redelegateNoteEl}
           {completedStakeTransactions.map((lock) => {
+            // Where redelegating would put the stake back.
+            const rebondTarget = isBonded
+              ? delegator.delegate.id
+              : lock.delegate.id;
             const newActiveSetOrder = simulateNewActiveSetOrder({
               action: "delegate",
               transcoders: JSON.parse(JSON.stringify(transcoders)),
               amount: parseEther(lock.amount),
-              newDelegate: isBonded ? delegator.delegate.id : lock.delegate.id,
+              newDelegate: rebondTarget,
             });
             const { newPosPrev, newPosNext } = getHint(
-              isBonded ? delegator.delegate.id : lock.delegate.id,
+              rebondTarget,
               newActiveSetOrder
             );
             return (
@@ -230,7 +253,9 @@ const Index = ({ delegator, transcoders, currentRound, isMyAccount }) => {
                           },
                         }}
                       >
-                        {isBonded ? (
+                        {getCompromisedOrchestrator(rebondTarget) ? (
+                          <RebondBlocked />
+                        ) : isBonded ? (
                           <Redelegate
                             unbondingLockId={lock.unbondingLockId}
                             newPosPrev={newPosPrev}
