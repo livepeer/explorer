@@ -247,8 +247,8 @@ function StaleDataBanner() {
 
 /**
  * On every page while a portfolio wallet is delegated to an orchestrator
- * whose keys were compromised, leading to that orchestrator's page, which
- * has the move to its new orchestrator.
+ * whose keys were compromised, leading to where the move to its new
+ * orchestrator is: that orchestrator's page, or the named wallet's own.
  */
 function CompromisedDelegateBanner() {
   const pathname = usePathname();
@@ -272,7 +272,13 @@ function CompromisedDelegateBanner() {
       ? accounts.find((a) => a.address === affected?.id)
       : undefined;
   const { name: walletName } = useIdentity(wallet?.address ?? null);
-  const href = entry ? `/orchestrators/${entry.address}` : "";
+  // A named wallet's own page has the move for that wallet; the
+  // orchestrator's page would offer it for the connected one instead.
+  const href = wallet
+    ? `/accounts/${wallet.address}`
+    : entry
+    ? `/orchestrators/${entry.address}`
+    : "";
   // Its own page says so already, at length.
   if (!entry || pathname === href) return null;
   return (
