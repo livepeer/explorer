@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useEffect, useMemo } from "react";
 
 import { ActivityList } from "@/components/activity-list";
+import { useIdentity } from "@/components/identity";
 import { FromEthereumCard } from "@/components/migration/leftovers";
 import { useL1Leftovers } from "@/components/migration/migrate";
 import {
@@ -29,6 +30,7 @@ import {
   formatNumber,
   formatUSD,
   fromWei,
+  shortAddress,
 } from "@/lib/format";
 import {
   useAccountEvents,
@@ -73,6 +75,12 @@ import { OpenVotes, useVoteInsights } from "./vote-insights";
 import { WithdrawFees } from "./withdraw-fees";
 
 /** "3 wallets", or "2 delegations · 3 wallets" when some have none. */
+/** A wallet as the portfolio calls it: its label, ENS name or address. */
+function WalletName({ account }: { account: PortfolioAccount }) {
+  const { name } = useIdentity(account.address);
+  return <>{account.label ?? name ?? shortAddress(account.address)}</>;
+}
+
 function delegationCount(delegations: number, wallets: number) {
   const w = `${wallets} wallet${wallets === 1 ? "" : "s"}`;
   if (delegations === wallets) return w;
@@ -241,6 +249,8 @@ export function PortfolioView({
     // A compromised orchestrator comes before everything: one row per
     // wallet delegated to it, each with the move to its new orchestrator.
     const out: Insight[] = [];
+    // With several wallets, each row says whose stake its button moves.
+    const severalWallets = view.positions.length > 1;
     for (const p of view.positions) {
       const compromised = getCompromisedOrchestrator(p.delegate);
       // Its operator's own stake isn't a delegation to warn about.
@@ -254,7 +264,16 @@ export function PortfolioView({
         title: (
           <>
             {insightOrchestrator(compromised.address)} has been compromised. It
-            is strongly recommended that you move your stake.
+            is strongly recommended that you move{" "}
+            {severalWallets ? (
+              <>
+                <WalletName account={p.account} />
+                &apos;s
+              </>
+            ) : (
+              "your"
+            )}{" "}
+            stake.
           </>
         ),
         detail: to

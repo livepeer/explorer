@@ -255,8 +255,13 @@ function CompromisedDelegateBanner() {
   const { accounts } = usePortfolioAccounts();
   const addresses = useMemo(() => accounts.map((a) => a.address), [accounts]);
   const { data } = usePortfolio(addresses);
+  // The query keeps the last portfolio while the next one loads, and after
+  // the last wallet is removed, so only wallets still in it count.
   const entry = data?.accounts
-    .filter((a) => a.pendingStake > 0n && a.delegate !== a.id)
+    .filter(
+      (a) =>
+        addresses.includes(a.id) && a.pendingStake > 0n && a.delegate !== a.id
+    )
     .map((a) => getCompromisedOrchestrator(a.delegate))
     .find(Boolean);
   const { name } = useIdentity(entry?.address ?? null);
