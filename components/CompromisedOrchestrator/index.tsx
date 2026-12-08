@@ -15,16 +15,44 @@ import { useAccountAddress, useEnsData } from "hooks";
 import Link from "next/link";
 import React from "react";
 
-const useOrchestratorName = (entry: CompromisedOrchestrator | undefined) => {
-  const identity = useEnsData(entry?.address);
-  return identity?.name || entry?.name || formatAddress(entry?.address);
-};
-
 const Strong = ({ children }: { children: React.ReactNode }) => (
   <Box as="span" css={{ fontWeight: 700 }}>
     {children}
   </Box>
 );
+
+/**
+ * A compromised orchestrator's ENS name and address, or the address alone.
+ * No name is kept on record: an operator who moves their ENS name to the new
+ * address means it to leave this one.
+ */
+const OldOrchestrator = ({
+  entry,
+  link = false,
+}: {
+  entry: CompromisedOrchestrator;
+  link?: boolean;
+}) => {
+  const identity = useEnsData(entry.address);
+  const address = link ? (
+    <Box
+      as={Link}
+      href={`/accounts/${entry.address}/orchestrating`}
+      css={{ color: "inherit", textDecoration: "underline" }}
+    >
+      {formatAddress(entry.address)}
+    </Box>
+  ) : (
+    formatAddress(entry.address)
+  );
+  return identity?.name ? (
+    <>
+      <Strong>{identity.name}</Strong> ({address})
+    </>
+  ) : (
+    <Strong>{address}</Strong>
+  );
+};
 
 /** The operator's new orchestrator: its ENS name, and the address in full. */
 const NewAddress = ({ address }: { address: string }) => {
@@ -165,7 +193,6 @@ export const CompromisedDelegateWarning = () => {
 
   const delegateId = data?.delegator?.delegate?.id;
   const entry = getCompromisedOrchestrator(delegateId);
-  const name = useOrchestratorName(entry);
 
   // The operator of the compromised orchestrator is not who this is for.
   const isOwnOrchestrator =
@@ -181,12 +208,11 @@ export const CompromisedDelegateWarning = () => {
         actions={<MoveStakeActions entry={entry} />}
       >
         <Box css={{ marginBottom: "$2" }}>
-          You are delegated to <Strong>{name}</Strong> (
-          {formatAddress(entry.address)}), whose keys were compromised. Your
-          delegated stake is not known to be at risk, but rewards earned since
-          the compromise may be. It is strongly recommended that you move your
-          stake as soon as possible: it takes one transaction and there is no
-          waiting period.
+          You are delegated to <OldOrchestrator entry={entry} />, whose keys
+          were compromised. Your delegated stake is not known to be at risk, but
+          rewards earned since the compromise may be. It is strongly recommended
+          that you move your stake as soon as possible: it takes one transaction
+          and there is no waiting period.
         </Box>
         {entry.newAddress ? (
           <Box>
@@ -219,7 +245,6 @@ export const CompromisedOrchestratorNotice = ({
   css?: object;
 }) => {
   const entry = getCompromisedOrchestrator(address);
-  const name = useOrchestratorName(entry);
 
   if (!entry) return null;
 
@@ -241,8 +266,8 @@ export const CompromisedOrchestratorNotice = ({
         </Box>
       ) : (
         <Box>
-          The keys for <Strong>{name}</Strong> ({formatAddress(entry.address)})
-          were compromised, so rewards earned here may be at risk.{" "}
+          The keys for <OldOrchestrator entry={entry} /> were compromised, so
+          rewards earned here may be at risk.{" "}
           {entry.newAddress ? (
             <>
               The operator&apos;s new orchestrator is{" "}
@@ -254,28 +279,6 @@ export const CompromisedOrchestratorNotice = ({
         </Box>
       )}
     </Notice>
-  );
-};
-
-/** A replaced orchestrator's name, linking its old address. */
-const ReplacedOrchestrator = ({
-  entry,
-}: {
-  entry: CompromisedOrchestrator;
-}) => {
-  const name = useOrchestratorName(entry);
-  return (
-    <>
-      <Strong>{name}</Strong> (
-      <Box
-        as={Link}
-        href={`/accounts/${entry.address}/orchestrating`}
-        css={{ color: "inherit", textDecoration: "underline" }}
-      >
-        {formatAddress(entry.address)}
-      </Box>
-      )
-    </>
   );
 };
 
@@ -308,7 +311,7 @@ export const ReplacementOrchestratorNotice = ({
       {replaced.map((entry, i) => (
         <React.Fragment key={entry.address}>
           {i > 0 && (i === replaced.length - 1 ? " and " : ", ")}
-          <ReplacedOrchestrator entry={entry} />
+          <OldOrchestrator entry={entry} link />
         </React.Fragment>
       ))}
       , whose keys were compromised. If you were delegated{" "}

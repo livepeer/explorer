@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 
 import { render, screen } from "@testing-library/react";
+import { formatAddress } from "@utils/web3";
 import { useAccountInactiveQuery } from "apollo";
 import { useAccountAddress } from "hooks";
 
@@ -32,7 +33,9 @@ describe("CompromisedDelegateWarning", () => {
     expect(screen.getByRole("alert").textContent).toContain(
       "Your orchestrator has been compromised"
     );
-    expect(screen.getByRole("alert").textContent).toContain("xodeapp");
+    expect(screen.getByRole("alert").textContent).toContain(
+      formatAddress(XODEAPP)
+    );
     expect(
       screen
         .getByRole("link", { name: "View new orchestrator" })
@@ -46,7 +49,9 @@ describe("CompromisedDelegateWarning", () => {
     mockDelegation(DELEGATOR, PEPENODE);
     render(<CompromisedDelegateWarning />);
 
-    expect(screen.getByRole("alert").textContent).toContain("pepenode.eth");
+    expect(screen.getByRole("alert").textContent).toContain(
+      formatAddress(PEPENODE)
+    );
     expect(
       screen.queryByRole("link", { name: "View new orchestrator" })
     ).toBeNull();

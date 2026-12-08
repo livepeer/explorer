@@ -14,9 +14,9 @@ const OPEN_POOL_NEW = "0x1c685f6016b3c2ae66c63a779626025b2ba1193b";
 
 describe("compromisedOrchestrators", () => {
   it("finds a compromised orchestrator regardless of address casing", () => {
-    expect(getCompromisedOrchestrator(PEPENODE)?.name).toBe("pepenode.eth");
-    expect(getCompromisedOrchestrator(PEPENODE.toUpperCase())?.name).toBe(
-      "pepenode.eth"
+    expect(getCompromisedOrchestrator(PEPENODE)?.address).toBe(PEPENODE);
+    expect(getCompromisedOrchestrator(PEPENODE.toUpperCase())?.address).toBe(
+      PEPENODE
     );
   });
 
@@ -35,8 +35,8 @@ describe("compromisedOrchestrators", () => {
       [XODEAPP]
     );
     expect(
-      getReplacedOrchestrators(XODEAPP_NEW.toUpperCase()).map((e) => e.name)
-    ).toEqual(["xodeapp.xyz"]);
+      getReplacedOrchestrators(XODEAPP_NEW.toUpperCase()).map((e) => e.address)
+    ).toEqual([XODEAPP]);
   });
 
   it("maps a shared new address back to every orchestrator it replaces", () => {
@@ -56,12 +56,10 @@ describe("compromisedOrchestrators", () => {
     const entries = [
       {
         address: "0xAAA0000000000000000000000000000000000001",
-        name: "placeholder",
         newAddress: "0x00000000000000000000000000000000000000a1",
       },
       {
         address: "0xaaa0000000000000000000000000000000000002",
-        name: "real",
         newAddress: "0xBBB0000000000000000000000000000000000002",
       },
     ];
