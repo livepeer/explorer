@@ -2,7 +2,7 @@ import { LAYOUT_MAX_WIDTH } from "@layouts/constants";
 import {
   CompromisedOrchestrator,
   getCompromisedOrchestrator,
-  getReplacedOrchestrator,
+  getReplacedOrchestrators,
 } from "@lib/compromisedOrchestrators";
 import { Box, Button, Container, Flex, Text } from "@livepeer/design-system";
 import {
@@ -257,6 +257,28 @@ export const CompromisedOrchestratorNotice = ({
   );
 };
 
+/** A replaced orchestrator's name, linking its old address. */
+const ReplacedOrchestrator = ({
+  entry,
+}: {
+  entry: CompromisedOrchestrator;
+}) => {
+  const name = useOrchestratorName(entry);
+  return (
+    <>
+      <Strong>{name}</Strong> (
+      <Box
+        as={Link}
+        href={`/accounts/${entry.address}/orchestrating`}
+        css={{ color: "inherit", textDecoration: "underline" }}
+      >
+        {formatAddress(entry.address)}
+      </Box>
+      )
+    </>
+  );
+};
+
 /** Shown on the new orchestrator, so delegators can tell it is the right one. */
 export const ReplacementOrchestratorNotice = ({
   address,
@@ -265,24 +287,33 @@ export const ReplacementOrchestratorNotice = ({
   address: string | null | undefined;
   css?: object;
 }) => {
-  const entry = getReplacedOrchestrator(address);
-  const name = useOrchestratorName(entry);
+  const replaced = getReplacedOrchestrators(address);
 
-  if (!entry) return null;
+  if (!replaced.length) return null;
+
+  const several = replaced.length > 1;
 
   return (
-    <Notice tone="info" css={css} title="Replaces a compromised orchestrator">
-      This is the new orchestrator from the operator of <Strong>{name}</Strong>{" "}
-      (
-      <Box
-        as={Link}
-        href={`/accounts/${entry.address}/orchestrating`}
-        css={{ color: "inherit", textDecoration: "underline" }}
-      >
-        {formatAddress(entry.address)}
-      </Box>
-      ), whose keys were compromised. If you were delegated there, you can use
-      &ldquo;Move Delegated Stake&rdquo; to move your stake here.
+    <Notice
+      tone="info"
+      css={css}
+      title={
+        several
+          ? "Replaces compromised orchestrators"
+          : "Replaces a compromised orchestrator"
+      }
+    >
+      This is the new orchestrator from the {several ? "operators" : "operator"}{" "}
+      of{" "}
+      {replaced.map((entry, i) => (
+        <React.Fragment key={entry.address}>
+          {i > 0 && (i === replaced.length - 1 ? " and " : ", ")}
+          <ReplacedOrchestrator entry={entry} />
+        </React.Fragment>
+      ))}
+      , whose keys were compromised. If you were delegated{" "}
+      {several ? "to one of them" : "there"}, you can use &ldquo;Move Delegated
+      Stake&rdquo; to move your stake here.
     </Notice>
   );
 };
