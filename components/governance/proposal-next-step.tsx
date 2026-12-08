@@ -51,7 +51,7 @@ function NextStep({
   const { openConnectModal } = useConnectModal();
   const governor = useControllerContract("LivepeerGovernor");
   const queryClient = useQueryClient();
-  const tx = useGovernanceTx();
+  const tx = useGovernanceTx(queued ? "execute_proposal" : "queue_proposal");
   const nowMs = useNow(10_000);
   const id = toProposalId(proposal.id);
 

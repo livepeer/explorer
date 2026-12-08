@@ -70,7 +70,12 @@ import {
   DELEGATION_EVENTS,
   REDELEGATION_EVENTS,
   trackEvent,
+  trackSafeProposal,
+  trackStakingDialogOpened,
   trackTransaction,
+  trackTransactionFailed,
+  type TransactionEvents,
+  type TxAction,
   UNBONDING_EVENTS,
 } from "@/lib/analytics";
 import { useL1Lpt } from "@/lib/bridge/withdrawals";
@@ -135,7 +140,14 @@ import {
 } from "@/lib/subgraph/authorizations";
 import type { Orchestrator } from "@/lib/subgraph/network";
 import { refreshWhenIndexed } from "@/lib/subgraph/sync";
-import { REVERTED } from "@/lib/tx";
+import {
+  APPROVAL_REMOVED,
+  NOT_ENOUGH_LPT,
+  notSwitched,
+  REVERTED,
+  TxBlocked,
+  txErrorMessage,
+} from "@/lib/tx";
 
 import { type Recipient, RecipientPicker, RecipientRow } from "./recipient";
 
@@ -275,6 +287,7 @@ export function StakingProvider({ children }: { children: React.ReactNode }) {
   const start = useCallback((a: StakingAction) => {
     setAction(a);
     setOpen(true);
+    trackStakingDialogOpened(TX_ACTION[a.kind]);
   }, []);
 
   return (
@@ -304,9 +317,12 @@ type Step = { key: string; label: string };
 function useTx(
   onConfirmed: () => void,
   signer: string | undefined,
-  isSafe: boolean | undefined
+  isSafe: boolean | undefined,
+  /** What it sends, as counted (lib/analytics.ts). */
+  action: TxAction
 ) {
-  const { address } = useAccount();
+  const { address, connector } = useAccount();
+  const config = useConfig();
   const { writeContractAsync, isPending: writing, reset } = useWriteContract();
   const { sendCallsAsync, isPending: batching } = useSendCalls();
   const signing = writing || batching;
@@ -331,7 +347,10 @@ function useTx(
   // Never sign from an account other than the one this action is for.
   const checkSigner = () => {
     if (!signer || address?.toLowerCase() !== signer.toLowerCase()) {
-      throw new Error("Switch to the right account in your wallet first");
+      throw new TxBlocked(
+        "Switch to the right account in your wallet first",
+        "wrong_account"
+      );
     }
   };
 
@@ -349,9 +368,17 @@ function useTx(
       });
       setHash(id as `0x${string}`);
       setProposed(true);
+      trackSafeProposal(action);
       return id;
     },
-    send: async (args: Parameters<typeof writeContractAsync>[0]) => {
+    /**
+     * `funnel` is the delegation funnel's events this also counts as. A
+     * Safe proposal has no on-chain hash, so it never counts there.
+     */
+    send: async (
+      args: Parameters<typeof writeContractAsync>[0],
+      funnel?: TransactionEvents
+    ) => {
       reset();
       checkSigner();
       const h = await writeContractAsync({
@@ -360,7 +387,18 @@ function useTx(
         chainId: L2_CHAIN.id,
       });
       setHash(h);
-      if (isSafe) setProposed(true);
+      if (isSafe) {
+        setProposed(true);
+        trackSafeProposal(action);
+      } else {
+        trackTransaction(config, {
+          action,
+          hash: h,
+          chainId: L2_CHAIN.id,
+          connector: connector?.type,
+          funnel,
+        });
+      }
       return h;
     },
     clear: () => {
@@ -379,33 +417,6 @@ function useTx(
     reverted,
     block: receipt.data?.blockNumber,
   };
-}
-
-const NOT_ENOUGH_LPT = "Your wallet no longer has enough LPT for this amount.";
-const APPROVAL_REMOVED =
-  "Your LPT approval was removed. Approve again to continue.";
-
-function errorMessage(e: unknown) {
-  const msg =
-    e instanceof Error
-      ? (e as { shortMessage?: string }).shortMessage ?? e.message
-      : String(e);
-  if (/user rejected|denied/i.test(msg)) return "Request rejected in wallet";
-  // The revert reason is on a later line, so check the full message.
-  const full = e instanceof Error ? e.message : msg;
-  if (/insufficient allowance|exceeds allowance/i.test(full)) {
-    return APPROVAL_REMOVED;
-  }
-  if (/exceeds balance|insufficient balance/i.test(full)) {
-    return NOT_ENOUGH_LPT;
-  }
-  if (/ILLEGAL_CLAIM_EARNINGS/.test(full)) {
-    return "The orchestrator hasn't called reward yet this round, and the protocol holds this until it does so nobody misses this round's rewards. Try again later this round.";
-  }
-  // "…reverted with the following reason:" puts the reason on the next line.
-  const [first, ...rest] = msg.split("\n").map((l) => l.trim());
-  const next = rest.find(Boolean);
-  return /:$/.test(first) && next ? `${first} ${next}` : first;
 }
 
 /* ── UI pieces ───────────────────────────────────────────────────────────── */
@@ -633,7 +644,7 @@ function transferBlocked(e: unknown, toName: string) {
   if (/INVALID_DELEGATOR/.test(msg)) {
     return `${toName} is this stake's orchestrator, and an orchestrator can't be given stake delegated to itself this way.`;
   }
-  return errorMessage(e);
+  return txErrorMessage(e);
 }
 
 /**
@@ -687,6 +698,21 @@ const VERB: Record<StakingAction["kind"], string> = {
   transfer: "transfer its stake",
   authorizeBonder: "authorize the transfer",
   claimMigrated: "claim its stake",
+};
+
+/**
+ * Each dialog's transaction, as counted (lib/analytics.ts). A delegation is
+ * told apart from adding to one or switching once the current one is read.
+ */
+const TX_ACTION: Record<StakingAction["kind"], TxAction> = {
+  delegate: "delegate",
+  undelegate: "undelegate",
+  withdrawStake: "withdraw_stake",
+  rebond: "redelegate",
+  withdrawFees: "withdraw_fees",
+  transfer: "transfer",
+  authorizeBonder: "authorize",
+  claimMigrated: "claim_migrated",
 };
 
 /**
@@ -1132,6 +1158,16 @@ function StakingFlow({
   };
 
   const isSafe = useIsSafe(signer);
+  // What this dialog sends, as counted: a delegation is a first one, more
+  // with the same orchestrator, or a switch, as its title says.
+  const txAction: TxAction =
+    action.kind !== "delegate"
+      ? TX_ACTION[action.kind]
+      : !ownDelegate
+      ? "delegate"
+      : ownDelegate === action.to.toLowerCase()
+      ? "delegate_more"
+      : "switch";
   // After the approval confirms, keep re-reading until the allowance shows
   // it: a lagging node can still report the old one, which would ask for
   // the approval again.
@@ -1145,9 +1181,10 @@ function StakingFlow({
       ).finally(() => setSyncingApproval(false));
     },
     signer,
-    isSafe
+    isSafe,
+    "approve"
   );
-  const tx = useTx(refresh, signer, isSafe);
+  const tx = useTx(refresh, signer, isSafe, txAction);
 
   const amountWei = (() => {
     try {
@@ -1235,11 +1272,6 @@ function StakingFlow({
     trackedStart.current = true;
     trackEvent("delegation_form_started");
   }, [action, delegatorInfo, currentDelegate, amountWei]);
-
-  // Funnel events need an on-chain hash, which a Safe proposal doesn't have.
-  const track = (events: Parameters<typeof trackTransaction>[1], h: Hex) => {
-    if (!isSafe) trackTransaction(config, events, h);
-  };
 
   const unbondingTime = protocol
     ? formatDuration(protocol.unbondingPeriod * protocol.roundSeconds)
@@ -1525,16 +1557,13 @@ function StakingFlow({
             refetchAllowance(),
           ]);
           if (((bal as bigint | undefined) ?? 0n) < amountWei) {
-            throw new Error(NOT_ENOUGH_LPT);
+            throw new TxBlocked(NOT_ENOUGH_LPT, "insufficient_lpt");
           }
           if (((allow as bigint | undefined) ?? 0n) < amountWei) {
-            throw new Error(APPROVAL_REMOVED);
+            throw new TxBlocked(APPROVAL_REMOVED, "allowance_removed");
           }
         }
-        track(
-          moving ? REDELEGATION_EVENTS : DELEGATION_EVENTS,
-          await tx.send(bond)
-        );
+        await tx.send(bond, moving ? REDELEGATION_EVENTS : DELEGATION_EVENTS);
       };
       break;
     }
@@ -1622,14 +1651,14 @@ function StakingFlow({
                 [action.delegate]: -Number(amount),
               })
             : EMPTY_HINT;
-        track(
-          UNBONDING_EVENTS,
-          await tx.send({
+        await tx.send(
+          {
             address: bm!,
             abi: bondingManager,
             functionName: "unbondWithHint",
             args: [amountWei, hint.prev, hint.next],
-          })
+          },
+          UNBONDING_EVENTS
         );
       };
       break;
@@ -1694,27 +1723,29 @@ function StakingFlow({
           [target]: action.amount,
         });
         if (unbondedNow) {
-          const h = await tx.send({
-            address: bm!,
-            abi: bondingManager,
-            functionName: "rebondFromUnbondedWithHint",
-            args: [
-              action.delegate as `0x${string}`,
-              BigInt(action.lockId),
-              hint.prev,
-              hint.next,
-            ],
-          });
-          track(REDELEGATION_EVENTS, h);
+          await tx.send(
+            {
+              address: bm!,
+              abi: bondingManager,
+              functionName: "rebondFromUnbondedWithHint",
+              args: [
+                action.delegate as `0x${string}`,
+                BigInt(action.lockId),
+                hint.prev,
+                hint.next,
+              ],
+            },
+            REDELEGATION_EVENTS
+          );
         } else {
-          track(
-            REDELEGATION_EVENTS,
-            await tx.send({
+          await tx.send(
+            {
               address: bm!,
               abi: bondingManager,
               functionName: "rebondWithHint",
               args: [BigInt(action.lockId), hint.prev, hint.next],
-            })
+            },
+            REDELEGATION_EVENTS
           );
         }
       };
@@ -1939,14 +1970,15 @@ function StakingFlow({
         if (picked?.ens) {
           const again = await recheckEns(picked.ens, picked.address);
           if (again === "unchecked") {
-            throw new Error(ensUncheckedMessage(picked.ens));
+            throw new TxBlocked(ensUncheckedMessage(picked.ens));
           }
           if (again === "moved") {
-            toast.error(
-              `${picked.ens} no longer resolves to the address shown. Choose the recipient again.`
-            );
+            const moved = `${picked.ens} no longer resolves to the address shown. Choose the recipient again.`;
+            toast.error(moved);
             setPicked(null);
             setVouched(false);
+            // Stopped here rather than thrown, so counted here.
+            trackTransactionFailed("transfer", new TxBlocked(moved));
             return;
           }
         }
@@ -2086,10 +2118,10 @@ function StakingFlow({
         if (action.ens && action.authorized) {
           const again = await recheckEns(action.ens, bonder);
           if (again === "unchecked") {
-            throw new Error(ensUncheckedMessage(action.ens));
+            throw new TxBlocked(ensUncheckedMessage(action.ens));
           }
           if (again === "moved") {
-            throw new Error(
+            throw new TxBlocked(
               `${action.ens} no longer points to the address shown, so nothing was sent. Close this and authorize the wallet again from Manage authorized wallets.`
             );
           }
@@ -2290,7 +2322,10 @@ function StakingFlow({
         } catch (e) {
           // Name the orchestrator it's waiting on: this wallet's own.
           if (isClaimHeldError(e) && ownDelegate) {
-            throw new Error(claimHeldMessage(ownDelegateName));
+            throw new TxBlocked(
+              claimHeldMessage(ownDelegateName),
+              "reward_hold"
+            );
           }
           throw e;
         }
@@ -2339,6 +2374,10 @@ function StakingFlow({
     : tx.hash ?? (approveTx.busy ? approveTx.hash : undefined);
   // Wait for the Safe check, so a proposal is never tracked as a transaction.
   canRun = canRun && isSafe !== undefined && !settlesUnknown;
+  // What a press of the button sends: the approval first, unless it rides
+  // along in a Safe's batch.
+  const pressed: TxAction =
+    needsApproval && !batchApproval ? "approve" : txAction;
 
   // The list of authorized wallets comes from the subgraph, which trails the
   // chain and can answer from an indexer that is further behind. So a change
@@ -2529,9 +2568,10 @@ function StakingFlow({
             variant="primary"
             className="w-full sm:w-auto"
             onClick={() =>
-              switchChainAsync({ chainId: L2_CHAIN.id }).catch((e) =>
-                setError(errorMessage(e))
-              )
+              switchChainAsync({ chainId: L2_CHAIN.id }).catch((e) => {
+                setError(txErrorMessage(e));
+                trackTransactionFailed(pressed, notSwitched(e));
+              })
             }
           >
             Switch to Arbitrum
@@ -2546,7 +2586,8 @@ function StakingFlow({
               try {
                 await run();
               } catch (e) {
-                setError(errorMessage(e));
+                setError(txErrorMessage(e));
+                trackTransactionFailed(pressed, e);
               }
             }}
           >

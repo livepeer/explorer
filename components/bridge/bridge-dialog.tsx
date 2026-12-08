@@ -37,6 +37,15 @@ import {
 } from "@/components/ui/dialog";
 import { SafeProposed } from "@/components/wallet/safe-proposed";
 import {
+  type BridgeBlock,
+  trackBridgeBlocked,
+  trackBridgeOpened,
+  trackSafeProposal,
+  trackTransaction,
+  trackTransactionFailed,
+  type TxAction,
+} from "@/lib/analytics";
+import {
   L1_GATEWAY_ROUTER,
   L1_LPT,
   L1_LPT_GATEWAY,
@@ -52,7 +61,8 @@ import {
   MAX_DEPOSIT_VALUE,
   priceDeposit,
 } from "@/lib/bridge/deposit";
-import { checkRoute } from "@/lib/bridge/guards";
+import { BridgeChanged, checkRoute, FeesTooHigh } from "@/lib/bridge/guards";
+import { watchDeposit } from "@/lib/bridge/settled";
 import { addSentWithdrawal } from "@/lib/bridge/withdrawals";
 import { cn } from "@/lib/cn";
 import { L1_CHAIN, L2_CHAIN, txUrl } from "@/lib/config";
@@ -68,10 +78,15 @@ import { LIVE_READ, refetchUntil } from "@/lib/hooks/live-read";
 import { usePrices } from "@/lib/hooks/queries";
 import { safeAppUrl } from "@/lib/hooks/safe";
 import { useAddresses } from "@/lib/hooks/watchlist";
+import {
+  describeTxError,
+  notSwitched,
+  TxBlocked,
+  txErrorMessage,
+} from "@/lib/tx";
 
 import type { Direction } from "./context";
 import { useDestination } from "./destination";
-import { errorText } from "./error-text";
 import { ReminderMenu } from "./reminder-menu";
 import { Transfers } from "./transfers";
 import { useTxOutcome } from "./use-tx-outcome";
@@ -85,6 +100,12 @@ const WITHDRAW_GAS = 250_000n;
 const WITHDRAWAL_DAYS = 7;
 
 const NETWORK = { toArbitrum: "Ethereum", toEthereum: "Arbitrum" } as const;
+
+/** The bridge transaction itself, as counted (lib/analytics.ts). */
+const BRIDGE_ACTION: Record<Direction, TxAction> = {
+  toArbitrum: "bridge_deposit",
+  toEthereum: "bridge_withdraw",
+};
 
 /**
  * Arbitrum's own bridge, preset for LPT in this direction: for contract
@@ -104,6 +125,14 @@ const arbitrumBridgeUrl = (direction: Direction) => {
  * whatever the form shows by then.
  */
 type Flight = { direction: Direction; to: `0x${string}`; amount: bigint };
+
+/** Which of the bridge's own checks stopped it, if one did. */
+const blockedBy = (e: unknown): BridgeBlock | null =>
+  e instanceof BridgeChanged
+    ? "bridge_changed"
+    : e instanceof FeesTooHigh
+    ? "fee_too_high"
+    : null;
 
 const day = (ms: number) =>
   new Date(ms).toLocaleDateString("en-US", { month: "short", day: "numeric" });
@@ -181,7 +210,11 @@ export function BridgeFlow({
     } catch (e) {
       // Declined in the wallet: leave it. A wallet that can't do this
       // gets the connect dialog instead.
-      if (!/rejected|denied/i.test(errorText(e))) connectAgain();
+      // Some wallets say so only in words, with no code.
+      const { reason, message } = describeTxError(e);
+      if (reason !== "rejected" && !/rejected|denied/i.test(message)) {
+        connectAgain();
+      }
     } finally {
       setConnectingWallet(false);
     }
@@ -229,6 +262,13 @@ export function BridgeFlow({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [l1Wei]);
   const toArbitrum = direction === "toArbitrum";
+  // Counted once the direction is settled, once per opening.
+  const opened = useRef(false);
+  useEffect(() => {
+    if (opened.current || chosen === undefined) return;
+    opened.current = true;
+    trackBridgeOpened(chosen);
+  }, [chosen]);
   const sourceChain = toArbitrum ? L1_CHAIN.id : L2_CHAIN.id;
   const sourceWei = toArbitrum ? l1Wei : l2Wei;
   const { data: allowance, refetch: refetchAllowance } = useReadContract({
@@ -368,9 +408,30 @@ export function BridgeFlow({
   const done = sent.outcome === "success";
   const needsApproval = !syncing && (allowance ?? 0n) < amountWei;
 
+  // Each kind of stop counted once per opening and direction, however
+  // often it's shown or pressed into.
+  const blocks = useRef(new Set<string>());
+  const blocked = (d: Direction, reason: BridgeBlock | null) => {
+    if (!reason || blocks.current.has(`${d}:${reason}`)) return;
+    blocks.current.add(`${d}:${reason}`);
+    trackBridgeBlocked(d, reason);
+  };
+  useEffect(() => {
+    if (dest.unsupported) blocked(direction, "unsupported_destination");
+  }, [dest.unsupported, direction]);
+  // Priced too high before the press: the button waits, and says why. Only
+  // a deposit is priced; its last error outlives a swap of direction.
+  useEffect(() => {
+    if (direction === "toArbitrum" && price.error instanceof FeesTooHigh) {
+      blocked(direction, "fee_too_high");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [price.error]);
+
   /** The bridge being sent: fixed at the press, cleared on start over. */
   const inFlight = () => {
-    if (!flightRef.current) throw new Error("Nothing to bridge. Try again.");
+    if (!flightRef.current)
+      throw new TxBlocked("Nothing to bridge. Try again.");
     return flightRef.current;
   };
 
@@ -382,11 +443,22 @@ export function BridgeFlow({
   // switch while an approval confirms. Read fresh, not from this render.
   const checkSigner = () => {
     if (getAccount(config).address?.toLowerCase() !== wallet.toLowerCase()) {
-      throw new Error(`Switch to ${walletName} in your wallet to continue.`);
+      throw new TxBlocked(
+        `Switch to ${walletName} in your wallet to continue.`,
+        "wrong_account"
+      );
     }
   };
 
   /** Runs one press of the button at a time, start to finish. */
+  const tracked = (action: TxAction, hash: `0x${string}`, chainId: number) =>
+    trackTransaction(config, {
+      action,
+      hash,
+      chainId,
+      connector: connector?.type,
+    });
+
   const run = async (fn: () => Promise<void>) => {
     if (submittingRef.current) return;
     submittingRef.current = true;
@@ -410,32 +482,35 @@ export function BridgeFlow({
         to: f.to,
         amount: f.amount,
       });
-      if (p.value > MAX_DEPOSIT_VALUE) throw new Error("Fees look too high.");
+      if (p.value > MAX_DEPOSIT_VALUE) throw new FeesTooHigh();
       checkSigner();
-      setSendTx(
-        await writeContractAsync({
-          account,
-          address: L1_GATEWAY_ROUTER,
-          abi: outboundTransferAbi,
-          functionName: "outboundTransfer",
-          args: [L1_LPT, f.to, f.amount, p.maxGas, p.gasPriceBid, p.data],
-          value: p.value,
-          chainId: L1_CHAIN.id,
-        })
-      );
+      const h = await writeContractAsync({
+        account,
+        address: L1_GATEWAY_ROUTER,
+        abi: outboundTransferAbi,
+        functionName: "outboundTransfer",
+        args: [L1_LPT, f.to, f.amount, p.maxGas, p.gasPriceBid, p.data],
+        value: p.value,
+        chainId: L1_CHAIN.id,
+      });
+      setSendTx(h);
+      tracked("bridge_deposit", h, L1_CHAIN.id);
+      // Remembered as soon as it's sent, so closing the dialog before
+      // Ethereum confirms it doesn't lose it. One that never lands expires.
+      watchDeposit(h, Math.floor(Date.now() / 1000));
     } else {
       checkSigner();
-      setSendTx(
-        await writeContractAsync({
-          account,
-          address: L2_GATEWAY_ROUTER,
-          abi: l2OutboundTransferAbi,
-          functionName: "outboundTransfer",
-          // The router takes the Ethereum token's address.
-          args: [L1_LPT, f.to, f.amount, "0x"],
-          chainId: L2_CHAIN.id,
-        })
-      );
+      const h = await writeContractAsync({
+        account,
+        address: L2_GATEWAY_ROUTER,
+        abi: l2OutboundTransferAbi,
+        functionName: "outboundTransfer",
+        // The router takes the Ethereum token's address.
+        args: [L1_LPT, f.to, f.amount, "0x"],
+        chainId: L2_CHAIN.id,
+      });
+      setSendTx(h);
+      tracked("bridge_withdraw", h, L2_CHAIN.id);
     }
   };
 
@@ -462,7 +537,7 @@ export function BridgeFlow({
         to: f.to,
         amount: f.amount,
       });
-      if (p.value > MAX_DEPOSIT_VALUE) throw new Error("Fees look too high.");
+      if (p.value > MAX_DEPOSIT_VALUE) throw new FeesTooHigh();
       bridgeCall = {
         to: L1_GATEWAY_ROUTER,
         data: encodeFunctionData({
@@ -490,6 +565,7 @@ export function BridgeFlow({
         calls: needsApproval ? [approveCall, bridgeCall] : [bridgeCall],
       });
       setProposal({ id, kind: "bridge" });
+      trackSafeProposal(BRIDGE_ACTION[f.direction]);
       return;
     }
     const step: { to: `0x${string}`; data: Hex; value?: bigint } = needsApproval
@@ -503,6 +579,9 @@ export function BridgeFlow({
       chainId: sourceChain,
     });
     setProposal({ id, kind: needsApproval ? "approval" : "bridge" });
+    trackSafeProposal(
+      needsApproval ? "bridge_approve" : BRIDGE_ACTION[f.direction]
+    );
   };
   const approve = async () => {
     const f = inFlight();
@@ -511,17 +590,17 @@ export function BridgeFlow({
     setTxChain(sourceChain);
     continueAfterApproval.current = true;
     checkSigner();
-    setApproveTx(
-      await writeContractAsync({
-        account,
-        address: deposit ? L1_LPT : L2_LPT,
-        abi: erc20Abi,
-        functionName: "approve",
-        // Exactly this amount, as Arbitrum's bridge does.
-        args: [deposit ? L1_LPT_GATEWAY : L2_LPT_GATEWAY, f.amount],
-        chainId: sourceChain,
-      })
-    );
+    const h = await writeContractAsync({
+      account,
+      address: deposit ? L1_LPT : L2_LPT,
+      abi: erc20Abi,
+      functionName: "approve",
+      // Exactly this amount, as Arbitrum's bridge does.
+      args: [deposit ? L1_LPT_GATEWAY : L2_LPT_GATEWAY, f.amount],
+      chainId: sourceChain,
+    });
+    setApproveTx(h);
+    tracked("bridge_approve", h, sourceChain);
   };
 
   // Approved: wait for the allowance to read back, then bridge.
@@ -544,7 +623,12 @@ export function BridgeFlow({
         setSyncing(false);
         if (ok && continueAfterApproval.current) {
           continueAfterApproval.current = false;
-          run(send).catch((e) => setError(errorText(e)));
+          run(send).catch((e) => {
+            const d = flightRef.current?.direction ?? direction;
+            setError(txErrorMessage(e));
+            trackTransactionFailed(BRIDGE_ACTION[d], e);
+            blocked(d, blockedBy(e));
+          });
         }
       })
       .catch(() => setSyncing(false));
@@ -630,7 +714,7 @@ export function BridgeFlow({
     (!toArbitrum || Boolean(price.data)) &&
     !busy;
   const step = needsApproval ? "1 of 2" : approveTx ? "2 of 2" : null;
-  const problem = price.error ? errorText(price.error) : null;
+  const problem = price.error ? txErrorMessage(price.error) : null;
 
   // What was sent, for the messages after: not what the form shows now.
   const sentAmount = flight?.amount ?? amountWei;
@@ -654,13 +738,15 @@ export function BridgeFlow({
               const f = flightRef.current;
               if (proposal.kind === "bridge" && tx && f) {
                 if (f.direction === "toArbitrum") {
+                  const sentAt = Math.floor(Date.now() / 1000);
                   addPendingDeposit({
                     l1Tx: tx,
                     from: wallet,
                     to: f.to,
                     amount: f.amount.toString(),
-                    sentAt: Math.floor(Date.now() / 1000),
+                    sentAt,
                   });
+                  watchDeposit(tx, sentAt);
                 } else {
                   addSentWithdrawal({
                     tx,
@@ -938,6 +1024,11 @@ export function BridgeFlow({
                 const f: Flight = { direction, to, amount: amountWei };
                 flightRef.current = f;
                 setFlight(f);
+                // The approval goes first, unless it's in a Safe's batch.
+                const pressed =
+                  needsApproval && !(dest.isSafe && safeApp)
+                    ? "bridge_approve"
+                    : BRIDGE_ACTION[direction];
                 run(async () => {
                   if (dest.isSafe) {
                     await proposeAsSafe();
@@ -946,12 +1037,18 @@ export function BridgeFlow({
                   // The wallet moves to the source network as part of
                   // bridging; the button only ever names the bridge.
                   if (!onSource) {
-                    await switchChainAsync({ chainId: sourceChain });
+                    await switchChainAsync({ chainId: sourceChain }).catch(
+                      (e) => {
+                        throw notSwitched(e);
+                      }
+                    );
                   }
                   await (needsApproval ? approve() : send());
                 }).catch((e) => {
                   continueAfterApproval.current = false;
-                  setError(errorText(e));
+                  setError(txErrorMessage(e));
+                  trackTransactionFailed(pressed, e);
+                  blocked(f.direction, blockedBy(e));
                 });
               }}
             >

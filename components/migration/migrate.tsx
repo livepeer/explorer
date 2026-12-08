@@ -25,7 +25,7 @@ import {
   useWaitForTransactionReceipt,
   useWriteContract,
 } from "wagmi";
-import { getAccount } from "wagmi/actions";
+import { getAccount, getBytecode } from "wagmi/actions";
 
 import { CopyButton, useIdentity } from "@/components/identity";
 import { Notice, Row } from "@/components/staking/staking";
@@ -40,6 +40,12 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input, Segmented } from "@/components/ui/misc";
+import {
+  trackSafeProposal,
+  trackTransaction,
+  trackTransactionFailed,
+} from "@/lib/analytics";
+import { isSafeProxy } from "@/lib/bridge/safe";
 import { DISCORD_URL, L1_CHAIN, L2_CHAIN } from "@/lib/config";
 import {
   formatETH,
@@ -58,7 +64,6 @@ import {
   migrationCall,
   type MigrationKind,
   type MigrationPlan,
-  MigrationRejected,
   planMigration,
   priceMigration,
   readSentMigrations,
@@ -68,6 +73,7 @@ import {
   subscribeSentMigrations,
   typedDataForCli,
 } from "@/lib/migration/l1";
+import { notSwitched, TxBlocked, txErrorMessage } from "@/lib/tx";
 
 /*
  * Moving what an address still has on Ethereum to Arbitrum: an
@@ -172,16 +178,6 @@ const etherscanTx = (hash: string) => `https://etherscan.io/tx/${hash}`;
 /** Ethereum gas for a migration (measured ~150k–250k), for estimates. */
 const MIGRATE_GAS = 300_000n;
 
-function errorText(e: unknown) {
-  if (e instanceof MigrationRejected) return e.message;
-  const msg =
-    e instanceof Error
-      ? (e as { shortMessage?: string }).shortMessage ?? e.message
-      : String(e);
-  if (/rejected|denied/i.test(msg)) return "You declined it in your wallet.";
-  return msg.split("\n")[0];
-}
-
 const TITLE: Record<MigrationKind, string> = {
   orchestrator: "Migrate orchestrator stake",
   locks: "Migrate undelegated stake",
@@ -208,7 +204,7 @@ function MigrateFlow({
 }) {
   const account = target.account.toLowerCase() as Hex;
   const { kind } = target;
-  const { address, chainId, isConnected } = useAccount();
+  const { address, chainId, isConnected, connector } = useAccount();
   const connected = address?.toLowerCase();
   const isSelf = connected === account;
   const config = useConfig();
@@ -310,6 +306,28 @@ function MigrateFlow({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sent]);
 
+  // A Safe paying for it returns a proposal, not a transaction: counted as
+  // one, without waiting on it, and apart from anything the dialog shows.
+  const trackSent = (hash: Hex, from: Hex) => {
+    if (connector?.id === "safe") {
+      trackSafeProposal("migrate");
+      return;
+    }
+    const sent = () =>
+      trackTransaction(config, {
+        action: "migrate",
+        hash,
+        chainId: L1_CHAIN.id,
+        connector: connector?.type,
+      });
+    // A bytecode read that fails says nothing: counted as a transaction,
+    // as most wallets aren't Safes.
+    getBytecode(config, { address: from, chainId: L1_CHAIN.id }).then(
+      (code) => (isSafeProxy(code) ? trackSafeProposal("migrate") : sent()),
+      () => sent()
+    );
+  };
+
   const migrate = async () => {
     if (running.current) return;
     running.current = true;
@@ -321,30 +339,36 @@ function MigrateFlow({
         !isSelf &&
         !(await signatureIsFrom(kind, account, lockIds, signature))
       ) {
-        throw new Error(
+        throw new TxBlocked(
           `That signature isn't from ${display} for this migration.`
         );
       }
       if (chainId !== L1_CHAIN.id) {
-        await switchChainAsync({ chainId: L1_CHAIN.id });
+        await switchChainAsync({ chainId: L1_CHAIN.id }).catch((e) => {
+          throw notSwitched(e);
+        });
       }
       // Fresh figures, and Arbitrum's dry run of them, right before signing.
       const p = await planMigration(l1!, kind, account, lockIds);
       const f = await priceMigration(l1!, l2!, { data: p.data, account });
       // Read now, not from this render: accounts can switch mid-flow.
       const from = getAccount(config).address?.toLowerCase() as Hex | undefined;
-      if (!from) throw new Error("Connect a wallet to send it.");
+      if (!from) throw new TxBlocked("Connect a wallet to send it.");
       if (isSelf && from !== account) {
-        throw new Error(`Switch to ${display} in your wallet to continue.`);
+        throw new TxBlocked(
+          `Switch to ${display} in your wallet to continue.`,
+          "wrong_account"
+        );
       }
-      setHash(
-        await writeContractAsync({
-          ...migrationCall(p, account, signature, f),
-          account: from,
-        } as unknown as Parameters<typeof writeContractAsync>[0])
-      );
+      const h = await writeContractAsync({
+        ...migrationCall(p, account, signature, f),
+        account: from,
+      } as unknown as Parameters<typeof writeContractAsync>[0]);
+      setHash(h);
+      trackSent(h, from);
     } catch (e) {
-      setError(errorText(e));
+      setError(txErrorMessage(e));
+      trackTransactionFailed("migrate", e);
     } finally {
       running.current = false;
       setBusy(false);
@@ -427,7 +451,7 @@ function MigrateFlow({
               </Notice>
             )}
             {fee.error && (
-              <Notice tone="warning">{errorText(fee.error)}</Notice>
+              <Notice tone="warning">{txErrorMessage(fee.error)}</Notice>
             )}
             {!isSelf && !isContract && (
               <SignFor
