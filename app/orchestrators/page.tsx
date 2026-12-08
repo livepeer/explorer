@@ -12,6 +12,7 @@ import {
   useEnsNames,
   useIdentity,
 } from "@/components/identity";
+import { CompromisedBadge } from "@/components/orchestrators/compromised";
 import {
   Card,
   EmptyState,
@@ -28,6 +29,7 @@ import { trackEvent } from "@/lib/analytics";
 import { cn } from "@/lib/cn";
 import { formatETH, formatLPT, formatNumber, shortAddress } from "@/lib/format";
 import { useOrchestrators, usePrices, useProtocol } from "@/lib/hooks/queries";
+import { getCompromisedOrchestrator } from "@/lib/orchestrators/compromised";
 import {
   expectedApr,
   feeApr,
@@ -88,11 +90,20 @@ function NameCell({
   copy?: boolean;
 }) {
   const { name, avatar } = useIdentity(o.id);
+  const compromised = Boolean(getCompromisedOrchestrator(o.id));
   return (
     // The cell takes whatever width the visible columns leave (--rest is
     // their combined width), so the name is only cut short when there's no
     // room; the copy button fits inside that width, not beside it.
-    <span className="group/copy flex max-w-[clamp(10.5rem,calc(100cqw_-_var(--rest)),16rem)] min-w-0 items-center gap-1 [--rest:455px] @min-[726px]:[--rest:545px] @min-[816px]:[--rest:635px] @min-[906px]:[--rest:709px]">
+    <span
+      className={cn(
+        "group/copy flex max-w-[clamp(10.5rem,calc(100cqw_-_var(--rest)),16rem)] min-w-0 items-center gap-1 [--rest:455px] @min-[726px]:[--rest:545px] @min-[816px]:[--rest:635px] @min-[906px]:[--rest:709px]",
+        // In the table the Compromised badge sits beside the name, so the
+        // cell is wider by the badge: the name keeps the room it had.
+        compromised &&
+          "md:max-w-[clamp(17rem,calc(100cqw_-_var(--rest)),22.5rem)]"
+      )}
+    >
       <Link
         href={`/orchestrators/${o.id}`}
         // Fills the cell, so anywhere but the copy button opens the page.
@@ -115,8 +126,11 @@ function NameCell({
               {shortAddress(o.id)}
             </span>
           )}
+          {/* On a phone's card, under the name, where there's room. */}
+          <CompromisedBadge address={o.id} className="mt-1 md:hidden" />
         </span>
       </Link>
+      <CompromisedBadge address={o.id} className="hidden md:inline-flex" />
       {copy && <CopyButton value={o.id} reveal />}
     </span>
   );
@@ -401,6 +415,7 @@ function OrchestratorTable() {
                     <NameCell o={o} rank={rank} />
                     <Button
                       size="xs"
+                      disabled={Boolean(getCompromisedOrchestrator(o.id))}
                       onClick={() =>
                         open({ kind: "delegate", to: o.id, account })
                       }
@@ -598,6 +613,7 @@ function OrchestratorTable() {
                               on a touch screen. */}
                           <Button
                             size="xs"
+                            disabled={Boolean(getCompromisedOrchestrator(o.id))}
                             onClick={() =>
                               open({ kind: "delegate", to: o.id, account })
                             }

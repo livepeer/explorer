@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useEffect, useMemo } from "react";
 
 import { ActivityList } from "@/components/activity-list";
+import { useIdentity } from "@/components/identity";
 import { FromEthereumCard } from "@/components/migration/leftovers";
 import { useL1Leftovers } from "@/components/migration/migrate";
 import {
@@ -16,6 +17,7 @@ import {
 } from "@/components/page";
 import { useNow } from "@/components/shell/round-clock";
 import { useStaking } from "@/components/staking/staking";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/misc";
 import { Tooltip } from "@/components/ui/tooltip";
 import { trackEventOnce } from "@/lib/analytics";
@@ -28,6 +30,7 @@ import {
   formatNumber,
   formatUSD,
   fromWei,
+  shortAddress,
 } from "@/lib/format";
 import {
   useAccountEvents,
@@ -41,6 +44,7 @@ import { useSafeProposals } from "@/lib/hooks/safe";
 import type { PortfolioAccount } from "@/lib/hooks/watchlist";
 import { useMigrationClaim } from "@/lib/migration/claim";
 import { hasLeftovers } from "@/lib/migration/l1";
+import { getCompromisedOrchestrator } from "@/lib/orchestrators/compromised";
 import {
   annualize,
   annualizeFees,
@@ -69,6 +73,12 @@ import {
 } from "./side-panels";
 import { OpenVotes, useVoteInsights } from "./vote-insights";
 import { WithdrawFees } from "./withdraw-fees";
+
+/** A wallet as the portfolio calls it: its label, ENS name or address. */
+function WalletName({ account }: { account: PortfolioAccount }) {
+  const { name } = useIdentity(account.address);
+  return <>{account.label ?? name ?? shortAddress(account.address)}</>;
+}
 
 /** "3 wallets", or "2 delegations · 3 wallets" when some have none. */
 function delegationCount(delegations: number, wallets: number) {
@@ -236,13 +246,66 @@ export function PortfolioView({
   const arriving = usePendingDeposits(scoped);
   const insights = useMemo<Insight[]>(() => {
     if (!view || !data) return [];
-    // Actions waiting on a Safe's signers come first: they're blocked on you.
-    const out: Insight[] = safeInsights(proposals, accounts);
+    // A compromised orchestrator comes before everything: one row per
+    // wallet delegated to it, each with the move to its new orchestrator.
+    const out: Insight[] = [];
+    // With several wallets, each row says whose stake its button moves.
+    const severalWallets = accounts.length > 1;
+    for (const p of view.positions) {
+      const compromised = getCompromisedOrchestrator(p.delegate);
+      // Its operator's own stake isn't a delegation to warn about.
+      if (!compromised || p.account.address === compromised.address) continue;
+      const to = compromised.newAddress;
+      const account = p.account.address;
+      out.push({
+        id: `compromised-${compromised.address}-${account}`,
+        tone: "warning",
+        kind: "compromised",
+        title: (
+          <>
+            {insightOrchestrator(compromised.address)} has been compromised. It
+            is strongly recommended that you move{" "}
+            {severalWallets ? (
+              <>
+                <WalletName account={p.account} />
+                &apos;s
+              </>
+            ) : (
+              "your"
+            )}{" "}
+            stake.
+          </>
+        ),
+        detail: to
+          ? "Your stake is not known to be at risk, but rewards since the compromise may be. Its operator has a new orchestrator; moving takes one transaction."
+          : "Your stake is not known to be at risk, but rewards since the compromise may be. Its operator has not announced a new orchestrator yet; you can switch to any other orchestrator.",
+        ...(!canManage(account)
+          ? { href: `/orchestrators/${compromised.address}` }
+          : to
+          ? {
+              action: (
+                <Button
+                  size="xs"
+                  variant="primary"
+                  onClick={() => open({ kind: "delegate", to, account })}
+                >
+                  Move stake
+                </Button>
+              ),
+            }
+          : // Nowhere to send it yet: pick one, still acting for this wallet.
+            { href: `/orchestrators?move=1&account=${account}` }),
+      });
+    }
+    // Then actions waiting on a Safe's signers: they're blocked on you.
+    out.push(...safeInsights(proposals, accounts));
     // Then a deposit to Arbitrum that's late.
     out.push(...bridge);
     for (const d of delegates) {
       const o = orchestrators.get(d);
       const pos = view.positions.find((p) => p.delegate === d);
+      // Already said above, and nothing else about it matters as much.
+      if (getCompromisedOrchestrator(d)) continue;
       if (pos && !pos.active) {
         out.push({
           id: `inactive-${d}`,
@@ -344,6 +407,8 @@ export function PortfolioView({
     proposals,
     accounts,
     bridge,
+    canManage,
+    open,
   ]);
 
   if (error) return <ErrorNotice error={error} onRetry={() => refetch()} />;

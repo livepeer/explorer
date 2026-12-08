@@ -32,6 +32,7 @@ import {
   useProtocol,
   useTreasury,
 } from "@/lib/hooks/queries";
+import { getCompromisedOrchestrator } from "@/lib/orchestrators/compromised";
 import { feeApr, rankByYield } from "@/lib/orchestrators/ranking";
 
 import { AddAddressDialog } from "./addresses";
@@ -119,7 +120,8 @@ export function Onboarding() {
       feeApr: lptPerEth ? feeApr(o, lptPerEth) : null,
     }));
     return rankByYield(listed).ranked.filter(
-      (o) => o.rewardCalls >= o.rewardWindow
+      (o) =>
+        o.rewardCalls >= o.rewardWindow && !getCompromisedOrchestrator(o.id)
     );
   }, [orchestrators, prices]);
   const medianApr = useMemo(() => {

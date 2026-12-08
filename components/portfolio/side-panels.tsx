@@ -7,6 +7,7 @@ import {
   CircleDollarSign,
   Clock,
   Info,
+  ShieldAlert,
   ShieldCheck,
   TrendingDown,
   Vote,
@@ -585,6 +586,7 @@ export type Insight = {
   id: string;
   tone: "warning" | "info" | "positive";
   kind:
+    | "compromised"
     | "missed"
     | "cut"
     | "inactive"
@@ -615,6 +617,7 @@ export function insightOrchestrator(address: string) {
 }
 
 const ICONS = {
+  compromised: ShieldAlert,
   missed: AlertTriangle,
   cut: TrendingDown,
   inactive: AlertTriangle,
