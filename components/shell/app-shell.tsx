@@ -7,21 +7,26 @@ import {
   Globe,
   Menu as MenuIcon,
   Search,
+  ShieldAlert,
   X,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { ExplorerBadge } from "@/components/brand/explorer-badge";
 import { LivepeerWordmark } from "@/components/brand/logo";
 import { useOpenVotes } from "@/components/governance/open-votes";
+import { useIdentity } from "@/components/identity";
 import { PAGE_ACTIONS_SLOT, PAGE_INFO_SLOT } from "@/components/page-header";
 import { THEME_OPTIONS, useTheme } from "@/components/theme";
 import { Tooltip } from "@/components/ui/tooltip";
 import { trackEvent } from "@/lib/analytics";
 import { cn } from "@/lib/cn";
-import { useSubgraphHealth } from "@/lib/hooks/queries";
+import { shortAddress } from "@/lib/format";
+import { usePortfolio, useSubgraphHealth } from "@/lib/hooks/queries";
+import { usePortfolioAccounts } from "@/lib/hooks/watchlist";
+import { getCompromisedOrchestrator } from "@/lib/orchestrators/compromised";
 
 import { Breadcrumbs } from "./breadcrumbs";
 import { CommandSearch } from "./command-search";
@@ -240,6 +245,42 @@ function StaleDataBanner() {
   );
 }
 
+/**
+ * On every page while a portfolio wallet is delegated to an orchestrator
+ * whose keys were compromised, leading to that orchestrator's page, which
+ * has the move to its new orchestrator.
+ */
+function CompromisedDelegateBanner() {
+  const pathname = usePathname();
+  const { accounts } = usePortfolioAccounts();
+  const addresses = useMemo(() => accounts.map((a) => a.address), [accounts]);
+  const { data } = usePortfolio(addresses);
+  const entry = data?.accounts
+    .filter((a) => a.pendingStake > 0n && a.delegate !== a.id)
+    .map((a) => getCompromisedOrchestrator(a.delegate))
+    .find(Boolean);
+  const { name } = useIdentity(entry?.address ?? null);
+  const href = entry ? `/orchestrators/${entry.address}` : "";
+  // Its own page says so already, at length.
+  if (!entry || pathname === href) return null;
+  return (
+    <Link
+      href={href}
+      role="alert"
+      className="flex items-center justify-center gap-2 border-b border-hairline bg-destructive/15 px-4 py-2 text-center text-ui-caption text-destructive transition-colors hover:bg-destructive/20 sm:px-6"
+    >
+      <ShieldAlert className="size-3.5 shrink-0" />
+      <span>
+        Your orchestrator {name ?? entry.name ?? shortAddress(entry.address)}{" "}
+        has been compromised.{" "}
+        <span className="font-medium underline underline-offset-4">
+          Move your stake
+        </span>
+      </span>
+    </Link>
+  );
+}
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -353,6 +394,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </div>
             </div>
           </header>
+          <CompromisedDelegateBanner />
           <StaleDataBanner />
           {children}
         </main>

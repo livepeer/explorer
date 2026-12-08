@@ -9,6 +9,11 @@ import { isAddress } from "viem";
 
 import { TimeSeriesChart } from "@/components/charts/time-series";
 import { Avatar, CopyButton, useIdentity } from "@/components/identity";
+import {
+  CompromisedBadge,
+  CompromisedBanner,
+  ReplacementBanner,
+} from "@/components/orchestrators/compromised";
 import { OrchestratorDelegators } from "@/components/orchestrators/delegators";
 import {
   Card,
@@ -47,6 +52,7 @@ import {
   useProtocol,
 } from "@/lib/hooks/queries";
 import { usePortfolioAccounts } from "@/lib/hooks/watchlist";
+import { getCompromisedOrchestrator } from "@/lib/orchestrators/compromised";
 import { TERMS } from "@/lib/orchestrators/terms";
 import { routeParam } from "@/lib/params";
 import type { OrchestratorDetail } from "@/lib/subgraph/network";
@@ -395,6 +401,8 @@ export default function OrchestratorPage() {
     ? "Switch orchestrator"
     : "Delegate";
   const delegate = () => open({ kind: "delegate", to: address });
+  // No new stake goes to a compromised orchestrator; undelegating stays.
+  const compromised = getCompromisedOrchestrator(address);
 
   // Whether the header's Delegate button has scrolled up under the pinned
   // app header (56px + its 8px inset, plus a little room).
@@ -421,6 +429,18 @@ export default function OrchestratorPage() {
         <ArrowLeft className="size-3.5" /> Orchestrators
       </Link>
 
+      <CompromisedBanner
+        address={address}
+        delegatedHere={delegatedHere}
+        onMove={
+          delegatedHere && compromised?.newAddress
+            ? () => open({ kind: "delegate", to: compromised.newAddress! })
+            : undefined
+        }
+        className="mb-6"
+      />
+      <ReplacementBanner address={address} className="mb-6" />
+
       <header className="mb-8 flex flex-col gap-5 md:flex-row md:items-center md:justify-between">
         <div className="flex min-w-0 items-center gap-4">
           <Avatar address={address} src={avatar} size={56} />
@@ -437,6 +457,7 @@ export default function OrchestratorPage() {
               ) : (
                 <Skeleton className="h-5 w-14" />
               )}
+              <CompromisedBadge address={address} />
               {/* That you delegate to it, and how much, opening your
                   account; the header's buttons are what to do about it. */}
               {delegatedHere && walletAddress && (
@@ -511,9 +532,11 @@ export default function OrchestratorPage() {
               Undelegate
             </Button>
           )}
-          <Button variant="primary" disabled={!o} onClick={delegate}>
-            {cta}
-          </Button>
+          {!compromised && (
+            <Button variant="primary" disabled={!o} onClick={delegate}>
+              {cta}
+            </Button>
+          )}
         </div>
       </header>
       {/* Once the button above scrolls under the pinned header, a compact
@@ -521,6 +544,7 @@ export default function OrchestratorPage() {
           wherever the decision is made; it leaves when the original
           returns, so it never shows twice. */}
       {ctaPinned &&
+        !compromised &&
         actionsSlot &&
         createPortal(
           <Button

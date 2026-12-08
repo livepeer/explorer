@@ -99,6 +99,7 @@ import {
 import { useIsSafe } from "@/lib/hooks/safe";
 import { useAddresses, usePortfolioAccounts } from "@/lib/hooks/watchlist";
 import { useMigrationClaim } from "@/lib/migration/claim";
+import { getCompromisedOrchestrator } from "@/lib/orchestrators/compromised";
 import {
   imitatedWallet,
   imitationMessage,
@@ -566,13 +567,15 @@ export function Notice({
   tone = "neutral",
 }: {
   children: React.ReactNode;
-  tone?: "neutral" | "warning";
+  tone?: "neutral" | "warning" | "danger";
 }) {
   return (
     <div
       className={cn(
         "flex gap-2.5 rounded-md px-3 py-2.5 text-ui-caption",
-        tone === "warning"
+        tone === "danger"
+          ? "bg-destructive/15 text-destructive"
+          : tone === "warning"
           ? "bg-warm-subtle text-warm"
           : "bg-hover text-muted-foreground"
       )}
@@ -1347,6 +1350,10 @@ function StakingFlow({
         // In wei, so the whole balance (Max) counts as enough.
         amountWei <= ((balanceWei as bigint | undefined) ?? 0n);
       successTitle = moving ? "Orchestrator switched" : "Delegated";
+      // Whatever opened the dialog, nothing is delegated to an orchestrator
+      // whose keys were compromised.
+      const compromised = Boolean(getCompromisedOrchestrator(to));
+      canRun = canRun && !compromised;
       const orch = orchestrators?.find((o) => o.id === to);
       body = (
         <>
@@ -1382,6 +1389,13 @@ function StakingFlow({
                 }
               />
             </div>
+          )}
+          {compromised && (
+            <Notice tone="danger">
+              This orchestrator&apos;s keys were compromised, so rewards earned
+              with it may be at risk. The Explorer no longer offers delegating
+              to it.
+            </Notice>
           )}
           {/* A cut lifted sharply soon after attracting stake keeps the
               delegators' rewards (#682): say so before they join. */}
