@@ -13,7 +13,7 @@ import {
   CompromisedBadge,
   CompromisedBanner,
   MoveHerePrompt,
-  ReplacesLine,
+  ReplacesBadge,
 } from "@/components/orchestrators/compromised";
 import { OrchestratorDelegators } from "@/components/orchestrators/delegators";
 import {
@@ -467,6 +467,7 @@ export default function OrchestratorPage() {
                 <Skeleton className="h-5 w-14" />
               )}
               <CompromisedBadge address={address} />
+              <ReplacesBadge address={address} />
               {/* That you delegate to it, and how much, opening your
                   account; the header's buttons are what to do about it. */}
               {delegatedHere && walletAddress && (
@@ -529,7 +530,6 @@ export default function OrchestratorPage() {
                 All activity <ArrowRight className="size-3" />
               </Link>
             </div>
-            <ReplacesLine address={address} />
           </div>
         </div>
         <div ref={actionsRef} className="flex gap-2">

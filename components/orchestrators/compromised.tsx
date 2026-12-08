@@ -1,10 +1,10 @@
 "use client";
 
-import { ShieldAlert } from "lucide-react";
+import { Replace, ShieldAlert } from "lucide-react";
 import Link from "next/link";
 
 import { useIdentity } from "@/components/identity";
-import { Badge } from "@/components/ui/badge";
+import { Badge, badgeVariants } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/cn";
@@ -176,11 +176,11 @@ function ReplacedName({ entry }: { entry: CompromisedOrchestrator }) {
 }
 
 /**
- * A line in the new orchestrator's header saying which address it replaces,
- * so delegators can tell it is the right one. Quiet: most visitors were
- * never delegated to the old one.
+ * A badge in the new orchestrator's header saying which address it
+ * replaces, so delegators can tell it is the right one. It sits with the
+ * status badges and opens the old address's page.
  */
-export function ReplacesLine({
+export function ReplacesBadge({
   address,
   className,
 }: {
@@ -190,21 +190,20 @@ export function ReplacesLine({
   const entry = getReplacedOrchestrator(address);
   if (!entry) return null;
   return (
-    <p
-      className={cn(
-        "text-ui-caption text-pretty text-muted-foreground",
-        className
-      )}
-    >
-      New address for{" "}
+    <Tooltip content="This is the operator's new address. The keys for the old one were compromised.">
       <Link
         href={`/orchestrators/${entry.address}`}
-        className="underline decoration-muted-foreground/40 underline-offset-4 hover:text-foreground"
+        className={cn(
+          badgeVariants({ tone: "outline" }),
+          "gap-1 transition-colors hover:bg-hover",
+          className
+        )}
       >
-        <ReplacedName entry={entry} />
+        <Replace className="size-3 text-muted-foreground" />
+        Replaces{" "}
+        <span className="font-mono">{shortAddress(entry.address)}</span>
       </Link>
-      , whose keys were compromised
-    </p>
+    </Tooltip>
   );
 }
 
