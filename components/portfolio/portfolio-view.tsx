@@ -279,7 +279,9 @@ export function PortfolioView({
         detail: to
           ? "Your stake is not known to be at risk, but rewards since the compromise may be. Its operator has a new orchestrator; moving takes one transaction."
           : "Your stake is not known to be at risk, but rewards since the compromise may be. Its operator has not announced a new orchestrator yet; you can switch to any other orchestrator.",
-        ...(to && canManage(account)
+        ...(!canManage(account)
+          ? { href: `/orchestrators/${compromised.address}` }
+          : to
           ? {
               action: (
                 <Button
@@ -291,7 +293,8 @@ export function PortfolioView({
                 </Button>
               ),
             }
-          : { href: `/orchestrators/${compromised.address}` }),
+          : // Nowhere to send it yet: pick one, still acting for this wallet.
+            { href: `/orchestrators?move=1&account=${account}` }),
       });
     }
     // Then actions waiting on a Safe's signers: they're blocked on you.
