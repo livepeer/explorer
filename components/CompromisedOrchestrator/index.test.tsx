@@ -7,6 +7,28 @@ import { useAccountAddress } from "hooks";
 
 import { CompromisedDelegateWarning, CompromisedOrchestratorNotice } from ".";
 
+// A fixed registry: editing the live list must not need a test edit.
+jest.mock("@lib/compromisedOrchestrators", () => {
+  const actual = jest.requireActual("@lib/compromisedOrchestrators");
+  return {
+    ...actual,
+    ...actual.createRegistry(
+      actual.resolveEntries(
+        [
+          {
+            address: "0xbc144f1a34f5b858900413d35bfb7cb6b3b0d65b",
+            newAddress: null,
+          },
+          {
+            address: "0xd00354656922168815fcd1e51cbddb9e359e3c7f",
+            newAddress: "0x6235893e330DF8b16bCFbC64475283BBE28D8948",
+          },
+        ],
+        true
+      )
+    ),
+  };
+});
 jest.mock("apollo", () => ({ useAccountInactiveQuery: jest.fn() }));
 jest.mock("hooks", () => ({
   useAccountAddress: jest.fn(),
