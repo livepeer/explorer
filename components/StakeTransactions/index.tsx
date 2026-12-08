@@ -1,9 +1,13 @@
 import LptValue from "@components/LptValue";
-import { getCompromisedOrchestrator } from "@lib/compromisedOrchestrators";
+import {
+  CompromisedOrchestrator,
+  getCompromisedOrchestrator,
+} from "@lib/compromisedOrchestrators";
 import { Box, Card, Flex, Heading, Text } from "@livepeer/design-system";
 import { formatAddress } from "@utils/web3";
 import { UnbondingLock } from "apollo";
 import { useDelegationReview } from "hooks";
+import Link from "next/link";
 import { useMemo } from "react";
 import { parseEther } from "viem";
 
@@ -13,15 +17,48 @@ import Redelegate from "../Redelegate";
 import RedelegateFromUndelegated from "../RedelegateFromUndelegated";
 import WithdrawStake from "../WithdrawStake";
 
-/** In place of Redelegate when it would return stake to a compromised orchestrator. */
-const RebondBlocked = () => (
+const noteLinkCss = { color: "inherit", textDecoration: "underline" };
+
+/**
+ * In place of Redelegate when it would return stake to a compromised
+ * orchestrator. Names that orchestrator, which for a bonded wallet is its
+ * current delegate and not the one in the card's heading, and says what to do
+ * instead: a wallet with no delegate left gets no site-wide alert.
+ */
+const RebondBlocked = ({
+  entry,
+  isBonded,
+}: {
+  entry: CompromisedOrchestrator;
+  isBonded: boolean;
+}) => (
   <Text
     variant="neutral"
     size="1"
-    css={{ maxWidth: 220, "@bp2": { marginRight: "$3", textAlign: "right" } }}
+    css={{ maxWidth: 260, "@bp2": { marginRight: "$3", textAlign: "right" } }}
   >
-    The Explorer no longer offers redelegating to this orchestrator: its keys
-    were compromised.
+    The Explorer no longer offers redelegating to {formatAddress(entry.address)}
+    {isBonded && ", your current orchestrator"}: its keys were compromised.{" "}
+    {isBonded
+      ? "Move your delegated stake to "
+      : "Withdraw this stake once it is available, then delegate to "}
+    {entry.newAddress ? (
+      <>
+        the operator&apos;s new orchestrator,{" "}
+        <Box
+          as={Link}
+          href={`/accounts/${entry.newAddress}/orchestrating`}
+          css={noteLinkCss}
+        >
+          {formatAddress(entry.newAddress)}
+        </Box>
+      </>
+    ) : (
+      <Box as={Link} href="/orchestrators" css={noteLinkCss}>
+        another orchestrator
+      </Box>
+    )}
+    {isBonded ? " first." : "."}
   </Text>
 );
 
@@ -69,6 +106,7 @@ const Index = ({ delegator, transcoders, currentRound, isMyAccount }) => {
             const rebondTarget = isBonded
               ? delegator.delegate.id
               : lock.delegate.id;
+            const compromisedTarget = getCompromisedOrchestrator(rebondTarget);
             const newActiveSetOrder = simulateNewActiveSetOrder({
               action: "delegate",
               transcoders: JSON.parse(JSON.stringify(transcoders)),
@@ -136,8 +174,11 @@ const Index = ({ delegator, transcoders, currentRound, isMyAccount }) => {
                           },
                         }}
                       >
-                        {getCompromisedOrchestrator(rebondTarget) ? (
-                          <RebondBlocked />
+                        {compromisedTarget ? (
+                          <RebondBlocked
+                            entry={compromisedTarget}
+                            isBonded={isBonded}
+                          />
                         ) : isBonded ? (
                           <Redelegate
                             unbondingLockId={lock.unbondingLockId}
@@ -189,6 +230,7 @@ const Index = ({ delegator, transcoders, currentRound, isMyAccount }) => {
             const rebondTarget = isBonded
               ? delegator.delegate.id
               : lock.delegate.id;
+            const compromisedTarget = getCompromisedOrchestrator(rebondTarget);
             const newActiveSetOrder = simulateNewActiveSetOrder({
               action: "delegate",
               transcoders: JSON.parse(JSON.stringify(transcoders)),
@@ -253,8 +295,11 @@ const Index = ({ delegator, transcoders, currentRound, isMyAccount }) => {
                           },
                         }}
                       >
-                        {getCompromisedOrchestrator(rebondTarget) ? (
-                          <RebondBlocked />
+                        {compromisedTarget ? (
+                          <RebondBlocked
+                            entry={compromisedTarget}
+                            isBonded={isBonded}
+                          />
                         ) : isBonded ? (
                           <Redelegate
                             unbondingLockId={lock.unbondingLockId}
