@@ -4,6 +4,28 @@ import { render, screen } from "@testing-library/react";
 
 import StakeTransactions from ".";
 
+// A fixed registry: editing the live list must not need a test edit.
+jest.mock("@lib/compromisedOrchestrators", () => {
+  const actual = jest.requireActual("@lib/compromisedOrchestrators");
+  return {
+    ...actual,
+    ...actual.createRegistry(
+      actual.resolveEntries(
+        [
+          {
+            address: "0xbc144f1a34f5b858900413d35bfb7cb6b3b0d65b",
+            newAddress: null,
+          },
+          {
+            address: "0x5263e0ce3a97b634d8828ce4337ad0f70b30b077",
+            newAddress: "0x1C685f6016b3C2aE66c63a779626025B2BA1193b",
+          },
+        ],
+        true
+      )
+    ),
+  };
+});
 jest.mock("hooks", () => ({ useDelegationReview: () => null }));
 jest.mock("../../lib/utils", () => ({
   getHint: () => ({ newPosPrev: "", newPosNext: "" }),
