@@ -462,7 +462,7 @@ export default function OrchestratorPage() {
         <div className="flex min-w-0 items-center gap-4">
           <Avatar address={address} src={avatar} size={56} />
           <div className="flex min-w-0 flex-col gap-1.5">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {o ? (
                 o.active ? (
                   <Badge tone="positive">
