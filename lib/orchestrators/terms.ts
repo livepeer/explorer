@@ -4,7 +4,9 @@
  */
 export const TERMS = {
   realisedApr:
-    "What delegators actually earned, annualised: inflation rewards over the last 30 rounds plus ETH fees over the last 90 days, valued at today's ETH/LPT price. Fees an orchestrator paid itself as a gateway are left out.",
+    "What delegators actually earned in inflation rewards over the last 30 rounds, annualised. ETH fees aren't included.",
+  estApr:
+    "Estimated yearly yield: inflation rewards delegators earned over the last 30 rounds, plus ETH fees over the last 90 days at the fee share delegators were actually paid (or today's, if lower), valued at today's ETH/LPT price. Fees an orchestrator paid itself as a gateway are left out.",
   rewardCalls:
     "Completed rounds in which the orchestrator called reward, out of the last 30 it was active. A missed call means its delegators earn no rewards that round.",
   rewardCut: "Share of inflationary rewards the orchestrator keeps.",

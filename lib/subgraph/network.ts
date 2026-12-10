@@ -69,6 +69,13 @@ type RawWindowPool = {
   cumulativeRewardFactor: string;
 };
 
+type RawFeePool = {
+  round: { id: string };
+  fees: string;
+  /** Fee share in force that round, ppm */
+  feeShare: string;
+};
+
 type RawTranscoder = {
   id: string;
   activationRound: string;
@@ -88,6 +95,8 @@ type RawTranscoder = {
   delegator: { bondedAmount: string } | null;
   delegators: { id: string }[] | null;
   pools: RawWindowPool[] | null;
+  /** The list only: its pools of the last 90 days that took fees. */
+  feePools?: RawFeePool[] | null;
   lifetimeRewardCommission?: string;
   lifetimeFeeCommission?: string;
 };
@@ -464,6 +473,12 @@ export type Orchestrator = {
    * own address. Not demand for its work, so left out of its fee yield.
    */
   selfPaidFees90: number;
+  /**
+   * The fee share (%) its fees of the last 90 days were actually paid out
+   * at: each round's share, weighted by that round's fees. Null with no fees
+   * in the window, or where it wasn't read.
+   */
+  paidFeeShare: number | null;
 };
 
 const TRANSCODER_FIELDS = /* GraphQL */ `
@@ -493,7 +508,7 @@ const TRANSCODER_FIELDS = /* GraphQL */ `
 `;
 
 const ORCHESTRATORS = /* GraphQL */ `
-  query Orchestrators($windowStart: Int!, $round: BigInt!) {
+  query Orchestrators($windowStart: Int!, $feesSince: Int!, $round: BigInt!) {
     transcoders(
       where: { activationRound_lte: $round, deactivationRound_gt: $round }
       first: 200
@@ -508,6 +523,13 @@ const ORCHESTRATORS = /* GraphQL */ `
         rewardTokens
         rewardCut
         cumulativeRewardFactor
+      }
+      feePools: pools(first: 200, where: { fees_gt: "0", round_: { startTimestamp_gte: $feesSince } }) {
+        round {
+          id
+        }
+        fees
+        feeShare
       }
     }
   }
@@ -581,6 +603,31 @@ export function rewardStats(
   };
 }
 
+/**
+ * The fee share (%) fees were actually paid out at: each round's share
+ * weighted by its fees. A share raised yesterday barely moves it, so a
+ * promise isn't ranked as if it had been kept for 90 days.
+ *
+ * Fees it paid itself are taken out round by round, as they are from its
+ * fee total, so they can't weight the average toward the share they were
+ * paid at.
+ */
+export function paidFeeShare(
+  pools: RawFeePool[],
+  /** ETH it paid itself, by round id */
+  selfByRound?: Map<string, number>
+) {
+  let fees = 0;
+  let toDelegators = 0;
+  for (const p of pools) {
+    const self = selfByRound?.get(p.round.id) ?? 0;
+    const f = Math.max(0, Number(p.fees) - self);
+    fees += f;
+    toDelegators += f * (Number(p.feeShare) / 1e6);
+  }
+  return fees > 0 ? (toDelegators / fees) * 100 : null;
+}
+
 function toOrchestrator(
   t: RawTranscoder,
   currentRound: number,
@@ -608,6 +655,7 @@ function toOrchestrator(
     delegatorCount: t.delegators?.length ?? 0,
     serviceURI: t.serviceURI ?? null,
     selfPaidFees90: 0,
+    paidFeeShare: t.feePools ? paidFeeShare(t.feePools) : null,
     ...rewardStats(
       t.pools ?? [],
       currentRound,
@@ -637,6 +685,10 @@ const SELF_PAID_TICKETS = /* GraphQL */ `
     ) {
       id
       faceValue
+      timestamp
+      round {
+        id
+      }
       sender {
         id
       }
@@ -650,17 +702,39 @@ const SELF_PAID_TICKETS = /* GraphQL */ `
 type RawSelfTicket = {
   id: string;
   faceValue: string;
+  timestamp: number;
+  round: Ref;
   sender: Ref;
   recipient: Ref;
 };
 
-/** ETH each address paid itself: tickets whose sender is the recipient. */
-export function selfPaid(rows: RawSelfTicket[]) {
-  const out = new Map<string, number>();
+type SelfPaid = {
+  /** ETH it paid itself since the cutoff: what its fee volume includes */
+  total: number;
+  /** ETH it paid itself by round id, the cutoff's round in full */
+  byRound: Map<string, number>;
+};
+
+/**
+ * ETH each address paid itself: tickets whose sender is the recipient. A
+ * ticket's fees go to the pool of the round it's redeemed in, so they're
+ * kept by round too, to take out of that round's pool.
+ */
+export function selfPaid(
+  rows: RawSelfTicket[],
+  /** Start of the fee volume's window, unix seconds */
+  since: number
+) {
+  const out = new Map<string, SelfPaid>();
   for (const t of rows) {
     const from = t.sender?.id;
     if (!from || from !== t.recipient?.id) continue;
-    out.set(from, (out.get(from) ?? 0) + Number(t.faceValue));
+    const eth = Number(t.faceValue);
+    const s = out.get(from) ?? { total: 0, byRound: new Map() };
+    const round = t.round?.id ?? "";
+    s.byRound.set(round, (s.byRound.get(round) ?? 0) + eth);
+    if (Number(t.timestamp) >= since) s.total += eth;
+    out.set(from, s);
   }
   return out;
 }
@@ -668,10 +742,18 @@ export function selfPaid(rows: RawSelfTicket[]) {
 export async function fetchOrchestrators(
   protocol: Protocol
 ): Promise<Orchestrator[]> {
+  const since = Math.floor(Date.now() / 1000) - 90 * 86400;
+  // Fee history from the start of the round the cutoff falls in: that
+  // round's fees after the cutoff are in the 90-day volume, so its share
+  // has to weigh in too.
+  // Whole seconds: roundSeconds is measured, so usually fractional, and
+  // the queries take an Int.
+  const historySince = Math.floor(since - protocol.roundSeconds);
   const { transcoders } = await querySubgraph<{ transcoders: RawTranscoder[] }>(
     ORCHESTRATORS,
     {
       windowStart: windowStart(protocol),
+      feesSince: historySince,
       round: String(protocol.currentRound),
     }
   );
@@ -684,14 +766,17 @@ export async function fetchOrchestrators(
     "winningTicketRedeemedEvents",
     {
       ids: transcoders.map((t) => t.id),
-      since: Math.floor(Date.now() / 1000) - 90 * 86400,
+      since: historySince,
     }
   )
-    .then(selfPaid)
-    .catch(() => new Map<string, number>());
+    .then((rows) => selfPaid(rows, since))
+    .catch(() => new Map<string, SelfPaid>());
   return transcoders.map((t) => ({
     ...toOrchestrator(t, protocol.currentRound, protocol.roundSeconds),
-    selfPaidFees90: self.get(t.id) ?? 0,
+    selfPaidFees90: self.get(t.id)?.total ?? 0,
+    paidFeeShare: t.feePools
+      ? paidFeeShare(t.feePools, self.get(t.id)?.byRound)
+      : null,
   }));
 }
 

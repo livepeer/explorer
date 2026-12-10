@@ -1,6 +1,12 @@
-import { rewardStats, selfPaid } from "@/lib/subgraph/network";
+import { paidFeeShare, rewardStats, selfPaid } from "@/lib/subgraph/network";
 
-import { feeApr, MIN_HISTORY, rankByYield } from "./ranking";
+import {
+  countedFeeShare,
+  feeApr,
+  feeShareRaised,
+  MIN_HISTORY,
+  rankByYield,
+} from "./ranking";
 
 const ROUND_SECONDS = 86400;
 const CUR = 1000;
@@ -121,6 +127,7 @@ describe("feeApr", () => {
     ninetyDayVolumeETH: 9,
     selfPaidFees90: 0,
     feeShare: 50,
+    paidFeeShare: 50,
     totalStake: 100_000,
   };
 
@@ -134,6 +141,30 @@ describe("feeApr", () => {
       feeApr({ ...base, ninetyDayVolumeETH: 3 }, 500),
       9
     );
+  });
+
+  it("doesn't credit a raised fee share before it has paid out", () => {
+    // Fees were paid out at 1%; the share went to 50% today.
+    const raised = { ...base, paidFeeShare: 1 };
+    expect(countedFeeShare(raised)).toBe(1);
+    expect(feeShareRaised(raised)).toBe(true);
+    expect(feeApr(raised, 500)).toBeCloseTo(
+      feeApr({ ...base, feeShare: 1, paidFeeShare: 1 }, 500),
+      9
+    );
+  });
+
+  it("counts a lowered fee share at once", () => {
+    const lowered = { ...base, feeShare: 10, paidFeeShare: 50 };
+    expect(countedFeeShare(lowered)).toBe(10);
+    expect(feeShareRaised(lowered)).toBe(false);
+    expect(feeApr(lowered, 500)).toBeCloseTo(feeApr(base, 500) / 5, 9);
+  });
+
+  it("falls back to today's share when payouts weren't read", () => {
+    const unread = { ...base, paidFeeShare: null };
+    expect(feeApr(unread, 500)).toBeCloseTo(feeApr(base, 500), 9);
+    expect(feeShareRaised(unread)).toBe(false);
   });
 
   it("lets fees separate orchestrators tied on rewards", () => {
@@ -157,20 +188,96 @@ describe("feeApr", () => {
   });
 });
 
+describe("paidFeeShare", () => {
+  let n = 0;
+  const pool = (fees: string, sharePct: number, round = String(++n)) => ({
+    round: { id: round },
+    fees,
+    feeShare: String(sharePct * 1e4),
+  });
+
+  it("weights each round's share by that round's fees", () => {
+    // 9 ETH at 1%, then 1 ETH at 50%: 0.59 ETH of 10 reached delegators.
+    expect(paidFeeShare([pool("9", 1), pool("1", 50)])).toBeCloseTo(5.9, 9);
+  });
+
+  it("is the share itself when it never changed", () => {
+    expect(paidFeeShare([pool("2", 25), pool("0.5", 25)])).toBeCloseTo(25, 9);
+  });
+
+  it("leaves out fees it paid itself, round by round", () => {
+    // 9 ETH from gateways at 1%, then 1 ETH it paid itself at 50%: only
+    // the 9 ETH reached delegators' pools, all at 1%.
+    const pools = [pool("9", 1, "10"), pool("1", 50, "11")];
+    expect(paidFeeShare(pools, new Map([["11", 1]]))).toBeCloseTo(1, 9);
+    // Its fee yield counts those 9 ETH at 1%, not at the 5.9% average.
+    const o = {
+      ninetyDayVolumeETH: 10,
+      selfPaidFees90: 1,
+      feeShare: 50,
+      paidFeeShare: paidFeeShare(pools, new Map([["11", 1]])),
+      totalStake: 100_000,
+    };
+    expect(feeApr(o, 500)).toBeCloseTo(
+      ((9 * 0.01 * 500) / 100_000) * (365 / 90) * 100,
+      9
+    );
+  });
+
+  it("is unknown when every fee was self-paid", () => {
+    expect(paidFeeShare([pool("1", 50, "7")], new Map([["7", 1]]))).toBeNull();
+  });
+
+  it("is unknown without fees", () => {
+    expect(paidFeeShare([])).toBeNull();
+    expect(paidFeeShare([pool("0", 50)])).toBeNull();
+  });
+});
+
 describe("selfPaid", () => {
-  it("totals only tickets an address sent to itself", () => {
-    const t = (id: string, from: string, to: string, eth: string) => ({
-      id,
-      faceValue: eth,
-      sender: { id: from },
-      recipient: { id: to },
-    });
-    const out = selfPaid([
-      t("1", "0xa", "0xa", "1.5"),
-      t("2", "0xa", "0xb", "4"),
-      t("3", "0xa", "0xa", "0.5"),
-    ]);
-    expect(out.get("0xa")).toBe(2);
+  const t = (
+    id: string,
+    from: string,
+    to: string,
+    eth: string,
+    round = "100",
+    timestamp = 2_000
+  ) => ({
+    id,
+    faceValue: eth,
+    timestamp,
+    round: { id: round },
+    sender: { id: from },
+    recipient: { id: to },
+  });
+
+  it("totals only tickets an address sent to itself, by round", () => {
+    const out = selfPaid(
+      [
+        t("1", "0xa", "0xa", "1.5"),
+        t("2", "0xa", "0xb", "4"),
+        t("3", "0xa", "0xa", "0.5"),
+        t("4", "0xa", "0xa", "2", "101"),
+      ],
+      1_000
+    );
+    expect(out.get("0xa")?.byRound.get("100")).toBe(2);
+    expect(out.get("0xa")?.byRound.get("101")).toBe(2);
+    expect(out.get("0xa")?.total).toBe(4);
     expect(out.has("0xb")).toBe(false);
+  });
+
+  it("keeps the cutoff's round whole, but totals only after the cutoff", () => {
+    // Round 100 straddles the cutoff at 1,000: its pool holds both tickets,
+    // the fee volume only the later one.
+    const out = selfPaid(
+      [
+        t("1", "0xa", "0xa", "1", "100", 900),
+        t("2", "0xa", "0xa", "3", "100", 1_100),
+      ],
+      1_000
+    );
+    expect(out.get("0xa")?.byRound.get("100")).toBe(4);
+    expect(out.get("0xa")?.total).toBe(3);
   });
 });
