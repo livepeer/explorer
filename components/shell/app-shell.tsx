@@ -7,21 +7,26 @@ import {
   Globe,
   Menu as MenuIcon,
   Search,
+  ShieldAlert,
   X,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { ExplorerBadge } from "@/components/brand/explorer-badge";
 import { LivepeerWordmark } from "@/components/brand/logo";
 import { useOpenVotes } from "@/components/governance/open-votes";
+import { useIdentity } from "@/components/identity";
 import { PAGE_ACTIONS_SLOT, PAGE_INFO_SLOT } from "@/components/page-header";
 import { THEME_OPTIONS, useTheme } from "@/components/theme";
 import { Tooltip } from "@/components/ui/tooltip";
 import { trackEvent } from "@/lib/analytics";
 import { cn } from "@/lib/cn";
-import { useSubgraphHealth } from "@/lib/hooks/queries";
+import { shortAddress } from "@/lib/format";
+import { usePortfolio, useSubgraphHealth } from "@/lib/hooks/queries";
+import { usePortfolioAccounts } from "@/lib/hooks/watchlist";
+import { getCompromisedOrchestrator } from "@/lib/orchestrators/compromised";
 
 import { Breadcrumbs } from "./breadcrumbs";
 import { CommandSearch } from "./command-search";
@@ -240,6 +245,65 @@ function StaleDataBanner() {
   );
 }
 
+/**
+ * On every page while a portfolio wallet is delegated to an orchestrator
+ * whose keys were compromised, leading to where the move to its new
+ * orchestrator is: that orchestrator's page, or the named wallet's own.
+ */
+function CompromisedDelegateBanner() {
+  const pathname = usePathname();
+  const { accounts } = usePortfolioAccounts();
+  const addresses = useMemo(() => accounts.map((a) => a.address), [accounts]);
+  const { data } = usePortfolio(addresses);
+  // The query keeps the last portfolio while the next one loads, and after
+  // the last wallet is removed, so only wallets still in it count.
+  const affected = data?.accounts.find(
+    (a) =>
+      addresses.includes(a.id) &&
+      a.pendingStake > 0n &&
+      a.delegate !== a.id &&
+      getCompromisedOrchestrator(a.delegate)
+  );
+  const entry = getCompromisedOrchestrator(affected?.delegate);
+  const { name } = useIdentity(entry?.address ?? null);
+  // With several wallets in the portfolio, say which one this is about.
+  const wallet =
+    accounts.length > 1
+      ? accounts.find((a) => a.address === affected?.id)
+      : undefined;
+  const { name: walletName } = useIdentity(wallet?.address ?? null);
+  // A named wallet's own page has the move for that wallet; the
+  // orchestrator's page would offer it for the connected one instead.
+  const href = wallet
+    ? `/accounts/${wallet.address}`
+    : entry
+    ? `/orchestrators/${entry.address}`
+    : "";
+  // Its own page says so already, at length.
+  if (!entry || pathname === href) return null;
+  return (
+    <Link
+      href={href}
+      role="alert"
+      className="flex items-center justify-center gap-2 border-b border-hairline bg-destructive/15 px-4 py-2 text-center text-ui-caption text-destructive transition-colors hover:bg-destructive/20 sm:px-6"
+    >
+      <ShieldAlert className="size-3.5 shrink-0" />
+      <span>
+        {wallet
+          ? `${
+              wallet.label ?? walletName ?? shortAddress(wallet.address)
+            } is delegated to `
+          : "Your orchestrator "}
+        {name ?? shortAddress(entry.address)}
+        {wallet ? ", which has been compromised. " : " has been compromised. "}
+        <span className="font-medium underline underline-offset-4">
+          {wallet ? "Move its stake" : "Move your stake"}
+        </span>
+      </span>
+    </Link>
+  );
+}
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -353,6 +417,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </div>
             </div>
           </header>
+          <CompromisedDelegateBanner />
           <StaleDataBanner />
           {children}
         </main>

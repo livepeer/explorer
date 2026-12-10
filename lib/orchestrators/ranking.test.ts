@@ -79,6 +79,20 @@ describe("rankByYield", () => {
     historyRounds,
   });
 
+  it("sets orchestrators aside from the ranking, largest first", () => {
+    const { ranked, fresh, aside } = rankByYield(
+      [o("a", 10, 1), o("b", 12, 5), o("c", 11, 1), o("d", null, 9, 0)],
+      (x) => x.id === "b" || x.id === "d"
+    );
+    expect(ranked.map((x) => x.id)).toEqual(["c", "a"]);
+    expect(fresh).toEqual([]);
+    expect(aside.map((x) => x.id)).toEqual(["d", "b"]);
+  });
+
+  it("sets nothing aside unless asked", () => {
+    expect(rankByYield([o("a", 10, 1)]).aside).toEqual([]);
+  });
+
   it("puts the best expected yield first", () => {
     const { ranked } = rankByYield([
       o("a", 10, 1),

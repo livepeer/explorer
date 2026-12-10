@@ -12,6 +12,7 @@ import {
   useEnsNames,
   useIdentity,
 } from "@/components/identity";
+import { CompromisedBadge } from "@/components/orchestrators/compromised";
 import {
   Card,
   EmptyState,
@@ -28,6 +29,7 @@ import { trackEvent } from "@/lib/analytics";
 import { cn } from "@/lib/cn";
 import { formatETH, formatLPT, formatNumber, shortAddress } from "@/lib/format";
 import { useOrchestrators, usePrices, useProtocol } from "@/lib/hooks/queries";
+import { getCompromisedOrchestrator } from "@/lib/orchestrators/compromised";
 import {
   countedFeeShare,
   expectedApr,
@@ -90,11 +92,20 @@ function NameCell({
   copy?: boolean;
 }) {
   const { name, avatar } = useIdentity(o.id);
+  const compromised = Boolean(getCompromisedOrchestrator(o.id));
   return (
     // The cell takes whatever width the visible columns leave (--rest is
     // their combined width), so the name is only cut short when there's no
     // room; the copy button fits inside that width, not beside it.
-    <span className="group/copy flex max-w-[clamp(10.5rem,calc(100cqw_-_var(--rest)),16rem)] min-w-0 items-center gap-1 [--rest:455px] @min-[726px]:[--rest:545px] @min-[816px]:[--rest:635px] @min-[906px]:[--rest:709px]">
+    <span
+      className={cn(
+        "group/copy flex max-w-[clamp(10.5rem,calc(100cqw_-_var(--rest)),16rem)] min-w-0 items-center gap-1 [--rest:455px] @min-[726px]:[--rest:545px] @min-[816px]:[--rest:635px] @min-[906px]:[--rest:709px]",
+        // In the table the Compromised badge sits beside the name, so the
+        // cell is wider by the badge: the name keeps the room it had.
+        compromised &&
+          "md:max-w-[clamp(17rem,calc(100cqw_-_var(--rest)),22.5rem)]"
+      )}
+    >
       <Link
         href={`/orchestrators/${o.id}`}
         // Fills the cell, so anywhere but the copy button opens the page.
@@ -117,8 +128,11 @@ function NameCell({
               {shortAddress(o.id)}
             </span>
           )}
+          {/* On a phone's card, under the name, where there's room. */}
+          <CompromisedBadge address={o.id} className="mt-1 md:hidden" />
         </span>
       </Link>
+      <CompromisedBadge address={o.id} className="hidden md:inline-flex" />
       {copy && <CopyButton value={o.id} reveal />}
     </span>
   );
@@ -242,7 +256,12 @@ function AprValue({ o }: { o: Listed }) {
   );
 }
 
-type Row = { o: Listed; rank: number | null; fresh: boolean };
+type Row = {
+  o: Listed;
+  rank: number | null;
+  /** The group it opens under the yield sort, apart from the ranked ones. */
+  group?: "fresh" | "compromised";
+};
 
 function OrchestratorTable() {
   const params = useSearchParams();
@@ -294,12 +313,18 @@ function OrchestratorTable() {
     const q = query.trim().toLowerCase();
     let ordered: Row[];
     if (sort === "apr") {
-      // By yield, with orchestrators too new to judge in a group of their own.
-      const { ranked, fresh } = rankByYield(data);
+      // By yield, with orchestrators too new to judge in a group of their
+      // own. Compromised ones go last, unranked: this order is where to
+      // stake, and nothing can be delegated to them. Other sorts are plain
+      // facts, so there they keep their place.
+      const { ranked, fresh, aside } = rankByYield(data, (o) =>
+        Boolean(getCompromisedOrchestrator(o.id))
+      );
       if (dir === "asc") ranked.reverse();
       ordered = [
-        ...ranked.map((o, i) => ({ o, rank: i + 1, fresh: false })),
-        ...fresh.map((o) => ({ o, rank: null, fresh: true })),
+        ...ranked.map((o, i) => ({ o, rank: i + 1 })),
+        ...fresh.map((o) => ({ o, rank: null, group: "fresh" as const })),
+        ...aside.map((o) => ({ o, rank: null, group: "compromised" as const })),
       ];
     } else {
       ordered = [...data]
@@ -307,14 +332,15 @@ function OrchestratorTable() {
           const d = SORTS[sort](a) - SORTS[sort](b);
           return dir === "desc" ? -d : d;
         })
-        .map((o, i) => ({ o, rank: i + 1, fresh: false }));
+        .map((o, i) => ({ o, rank: i + 1 }));
     }
     // Filter after numbering, so a row keeps its place when you search.
     return ordered
       .filter(({ o }) => searchRank(o.id, names.get(o.id), q) != null)
       .filter(({ o }) => filter === "all" || o.rewardCalls >= o.rewardWindow);
   }, [data, query, sort, dir, filter, names]);
-  const firstFresh = rows.findIndex((r) => r.fresh);
+  const firstFresh = rows.findIndex((r) => r.group === "fresh");
+  const firstCompromised = rows.findIndex((r) => r.group === "compromised");
   const reliableCount = data?.filter(
     (o) => o.rewardCalls >= o.rewardWindow
   ).length;
@@ -407,11 +433,15 @@ function OrchestratorTable() {
             {rows.map(({ o, rank }, i) => (
               <Fragment key={o.id}>
                 {i === firstFresh && <FreshHeading className="px-4 py-3" />}
+                {i === firstCompromised && (
+                  <CompromisedHeading className="px-4 py-3" />
+                )}
                 <div className="flex flex-col gap-3 p-4">
                   <div className="flex items-center justify-between gap-3">
                     <NameCell o={o} rank={rank} />
                     <Button
                       size="xs"
+                      disabled={Boolean(getCompromisedOrchestrator(o.id))}
                       onClick={() =>
                         open({ kind: "delegate", to: o.id, account })
                       }
@@ -565,6 +595,13 @@ function OrchestratorTable() {
                           </td>
                         </tr>
                       )}
+                      {i === firstCompromised && (
+                        <tr className="border-b border-hairline">
+                          <td colSpan={9} className="px-4 py-3">
+                            <CompromisedHeading />
+                          </td>
+                        </tr>
+                      )}
                       <tr className="h-14 group border-b border-hairline transition-colors last:border-0 hover:bg-hover/60">
                         <td className="sticky left-0 z-10 bg-surface px-1.5 py-2 pl-1 group-hover:bg-[color-mix(in_oklch,var(--surface),var(--foreground)_2.5%)]">
                           <NameCell o={o} rank={rank} copy />
@@ -609,6 +646,7 @@ function OrchestratorTable() {
                               on a touch screen. */}
                           <Button
                             size="xs"
+                            disabled={Boolean(getCompromisedOrchestrator(o.id))}
                             onClick={() =>
                               open({ kind: "delegate", to: o.id, account })
                             }
@@ -654,6 +692,20 @@ function FreshHeading({ className }: { className?: string }) {
       <span className="text-ui-caption text-muted-foreground">
         In the active set for fewer than {MIN_HISTORY} of the last 30 rounds,
         too few to judge what they pay.
+      </span>
+    </div>
+  );
+}
+
+function CompromisedHeading({ className }: { className?: string }) {
+  return (
+    <div className={cn("flex flex-col gap-0.5", className)}>
+      <span className="text-ui-caption text-foreground">
+        Compromised, not ranked
+      </span>
+      <span className="text-ui-caption text-muted-foreground">
+        Their keys were compromised, so the Explorer no longer offers delegating
+        to them.
       </span>
     </div>
   );

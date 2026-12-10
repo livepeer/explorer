@@ -99,6 +99,7 @@ import {
 import { useIsSafe } from "@/lib/hooks/safe";
 import { useAddresses, usePortfolioAccounts } from "@/lib/hooks/watchlist";
 import { useMigrationClaim } from "@/lib/migration/claim";
+import { getCompromisedOrchestrator } from "@/lib/orchestrators/compromised";
 import {
   imitatedWallet,
   imitationMessage,
@@ -566,13 +567,15 @@ export function Notice({
   tone = "neutral",
 }: {
   children: React.ReactNode;
-  tone?: "neutral" | "warning";
+  tone?: "neutral" | "warning" | "danger";
 }) {
   return (
     <div
       className={cn(
         "flex gap-2.5 rounded-md px-3 py-2.5 text-ui-caption",
-        tone === "warning"
+        tone === "danger"
+          ? "bg-destructive/15 text-destructive"
+          : tone === "warning"
           ? "bg-warm-subtle text-warm"
           : "bg-hover text-muted-foreground"
       )}
@@ -1347,6 +1350,10 @@ function StakingFlow({
         // In wei, so the whole balance (Max) counts as enough.
         amountWei <= ((balanceWei as bigint | undefined) ?? 0n);
       successTitle = moving ? "Orchestrator switched" : "Delegated";
+      // Whatever opened the dialog, nothing is delegated to an orchestrator
+      // whose keys were compromised.
+      const compromised = Boolean(getCompromisedOrchestrator(to));
+      canRun = canRun && !compromised;
       const orch = orchestrators?.find((o) => o.id === to);
       body = (
         <>
@@ -1382,6 +1389,13 @@ function StakingFlow({
                 }
               />
             </div>
+          )}
+          {compromised && (
+            <Notice tone="danger">
+              This orchestrator&apos;s keys were compromised, so rewards earned
+              with it may be at risk. The Explorer no longer offers delegating
+              to it.
+            </Notice>
           )}
           {/* A cut lifted sharply soon after attracting stake keeps the
               delegators' rewards (#682): say so before they join. */}
@@ -1650,6 +1664,9 @@ function StakingFlow({
         : "Put undelegating LPT back to work with the orchestrator it came from. It starts earning again next round.";
       cta = `Redelegate ${formatLPT(action.amount)}`;
       successTitle = "Redelegated";
+      // No stake goes back to an orchestrator whose keys were compromised.
+      const compromised = Boolean(getCompromisedOrchestrator(target));
+      canRun = canRun && !compromised;
       body = (
         <>
           <div className="rounded-lg border border-hairline p-3">
@@ -1660,6 +1677,16 @@ function StakingFlow({
               secondary={formatLPT(action.amount)}
             />
           </div>
+          {compromised && (
+            <Notice tone="danger">
+              This orchestrator&apos;s keys were compromised, so rewards earned
+              with it may be at risk. The Explorer no longer offers redelegating
+              to it.{" "}
+              {elsewhere
+                ? "Move your stake to another orchestrator first, and this LPT can join it there."
+                : "You can withdraw this LPT once it unlocks and delegate it to another orchestrator."}
+            </Notice>
+          )}
         </>
       );
       run = async () => {
@@ -1763,10 +1790,19 @@ function StakingFlow({
         "Transfers delegated LPT to another wallet without undelegating, so there's no unlock period and it keeps earning. Only the receiving wallet can transfer it back.";
       cta = "Transfer";
       successTitle = "Stake transferred";
+      // Stake that would move onto a compromised orchestrator: the receiver
+      // is delegated to one the sender isn't. (Stake that stays with the
+      // same orchestrator adds nothing to it.)
+      const landsCompromised =
+        landsWith != null &&
+        // Read live: the sender may have switched since this opened.
+        landsWith !== (currentDelegate ?? action.delegate).toLowerCase() &&
+        Boolean(getCompromisedOrchestrator(landsWith));
       canRun =
         canRun &&
         Boolean(receiver) &&
         vouched &&
+        !landsCompromised &&
         amountWei > 0n &&
         Number(amount) <= max + 1e-9 &&
         !pendingDelegator &&
@@ -1779,6 +1815,15 @@ function StakingFlow({
         <>
           {pendingDelegator && (
             <PendingNotice nextRoundIn={nextRoundIn} verb="transfer it" />
+          )}
+          {landsCompromised && (
+            <Notice tone="danger">
+              {toName} is delegated to <OrchestratorName address={landsWith!} />
+              , whose keys were compromised, and this stake would join it there.
+              The Explorer no longer offers adding stake to that orchestrator;
+              move {toName}
+              &apos;s stake to another one first.
+            </Notice>
           )}
           <div className="flex flex-col gap-1.5">
             <div className="text-ui-caption text-muted-foreground">From</div>
@@ -2070,9 +2115,17 @@ function StakingFlow({
         currentDelegate && !/^0x0+$/.test(currentDelegate) && bonded > 0
           ? currentDelegate.toLowerCase()
           : null;
+      // A current orchestrator whose keys were compromised is never the
+      // default: another has to be chosen, which moves the stake off it too.
+      const delegatedCompromised = Boolean(
+        delegatedTo && getCompromisedOrchestrator(delegatedTo)
+      );
       const destination = pooled
         ? claim!.poolDelegate ?? undefined
-        : claimTo ?? delegatedTo ?? recommendedOrchestrator(orchestrators)?.id;
+        : claimTo ??
+          (delegatedCompromised
+            ? undefined
+            : delegatedTo ?? recommendedOrchestrator(orchestrators)?.id);
       const movesWholeStake =
         !pooled &&
         hasStake &&
@@ -2102,7 +2155,10 @@ function StakingFlow({
       canRun =
         canRun &&
         claim?.status === "claimable" &&
-        (!hasStake || Boolean(destination));
+        (!hasStake ||
+          (Boolean(destination) &&
+            // A migrated orchestrator's pool can only be claimed where it is.
+            (pooled || !getCompromisedOrchestrator(destination))));
       const terms = (o: Orchestrator) =>
         [
           o.realizedApr != null && `${o.realizedApr.toFixed(1)}% APR`,
@@ -2192,6 +2248,14 @@ function StakingFlow({
                 value={destination}
                 onChange={setClaimTo}
               />
+              {delegatedCompromised && !claimTo && (
+                <Notice tone="danger">
+                  This wallet is delegated to{" "}
+                  <OrchestratorName address={delegatedTo!} />, whose keys were
+                  compromised. Choose another orchestrator for this stake; the
+                  rest of the wallet&apos;s stake moves there with it.
+                </Notice>
+              )}
               {movesWholeStake && (
                 <Notice tone="warning">
                   This wallet already has {formatLPT(bonded)} delegated to{" "}

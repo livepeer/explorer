@@ -75,15 +75,21 @@ const bucket = (o: Rankable) => Math.round((expectedApr(o) ?? 0) / TIE_PP);
 export const byForwardYield = (a: Rankable, b: Rankable) =>
   bucket(b) - bucket(a) || a.totalStake - b.totalStake;
 
+const byStake = (a: Rankable, b: Rankable) => b.totalStake - a.totalStake;
+
 /**
  * Ranked orchestrators, best first, and the ones too new to rank, kept
- * apart rather than sunk to the bottom.
+ * apart rather than sunk to the bottom. `setAside` takes orchestrators out
+ * of both, for ones that shouldn't be offered whatever they pay.
  */
-export function rankByYield<T extends Rankable>(list: T[]) {
+export function rankByYield<T extends Rankable>(
+  list: T[],
+  setAside: (o: T) => boolean = () => false
+) {
+  const offered = list.filter((o) => !setAside(o));
   return {
-    ranked: list.filter(hasHistory).sort(byForwardYield),
-    fresh: list
-      .filter((o) => !hasHistory(o))
-      .sort((a, b) => b.totalStake - a.totalStake),
+    ranked: offered.filter(hasHistory).sort(byForwardYield),
+    fresh: offered.filter((o) => !hasHistory(o)).sort(byStake),
+    aside: list.filter(setAside).sort(byStake),
   };
 }
