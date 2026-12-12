@@ -1,5 +1,5 @@
 import Spinner from "@components/Spinner";
-import { getPollExtended, PollExtended } from "@lib/api/polls";
+import { getPollExtended, getPollTitle, PollExtended } from "@lib/api/polls";
 import dayjs from "@lib/dayjs";
 import {
   Badge,
@@ -177,8 +177,7 @@ const Voting = () => {
                       >
                         <Box>
                           <Heading size="1" css={{ mb: "$1" }}>
-                            {poll.attributes?.title} (LIP {poll.attributes?.lip}
-                            )
+                            {getPollTitle(poll)}
                           </Heading>
                           <Box css={{ fontSize: "$1", color: "$neutral10" }}>
                             {poll.status !== "active" ? (

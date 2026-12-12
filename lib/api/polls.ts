@@ -61,7 +61,9 @@ export const parsePollIpfs = (ipfsObject?: IpfsPoll | null): Fm | null => {
   };
 };
 
-export const parsePollText = async (proposal: string): Promise<Fm | null> => {
+export const parsePollText = async (
+  proposal: string | undefined | null
+): Promise<Fm | null> => {
   try {
     const ipfsObject = await catIpfsJson<IpfsPoll>(proposal);
     return parsePollIpfs(ipfsObject);
@@ -70,6 +72,12 @@ export const parsePollText = async (proposal: string): Promise<Fm | null> => {
   }
 };
 
+/** "Title (LIP-1)", or a shortened poll address when the text didn't load. */
+export const getPollTitle = (poll: Pick<PollExtended, "id" | "attributes">) =>
+  poll.attributes
+    ? `${poll.attributes.title} (LIP-${poll.attributes.lip})`
+    : `Poll ${poll.id.slice(0, 8)}…`;
+
 export const getPollExtended = async (
   poll:
     | NonNullable<PollsQueryResult["data"]>["polls"][number]
@@ -77,9 +85,8 @@ export const getPollExtended = async (
     | undefined,
   l1BlockNumber: number
 ): Promise<PollExtended> => {
-  const ipfsObject = await catIpfsJson<IpfsPoll>(poll?.proposal);
-
-  let attributes = parsePollIpfs(ipfsObject);
+  // The text is optional: without it, the poll's votes and result still show.
+  let attributes = await parsePollText(poll?.proposal);
 
   if (attributes) {
     const commitOrBranch = attributes.commitHash ?? "master";
