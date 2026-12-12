@@ -33,7 +33,7 @@ describe("getPollableLips", () => {
         return Response.json({
           tree: [{ path: "LIPs/LIP-1.md" }, { path: "LIPs/LIP-2.md" }],
         });
-      if (input.includes("raw.githubusercontent.com"))
+      if (input.endsWith(".md"))
         return new Response(lip(input.endsWith("LIP-1.md") ? 1 : 2));
       return Response.json({ data: { polls: [{ proposal: POLLED }] } });
     }) as typeof fetch;
