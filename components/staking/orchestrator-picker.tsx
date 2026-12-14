@@ -6,6 +6,7 @@ import { useMemo, useState } from "react";
 import { Identity, useEnsNames } from "@/components/identity";
 import { Input } from "@/components/ui/misc";
 import { cn } from "@/lib/cn";
+import { getCompromisedOrchestrator } from "@/lib/orchestrators/compromised";
 import { rankByYield } from "@/lib/orchestrators/ranking";
 import { searchRank } from "@/lib/search";
 import type { Orchestrator } from "@/lib/subgraph/network";
@@ -29,7 +30,10 @@ export function recommendedOrchestrator(list: Orchestrator[] | undefined) {
 
 function shortlist(list: Orchestrator[]) {
   return rankByYield(
-    list.filter((o) => o.rewardCalls >= o.rewardWindow)
+    list.filter(
+      (o) =>
+        o.rewardCalls >= o.rewardWindow && !getCompromisedOrchestrator(o.id)
+    )
   ).ranked.slice(0, SHORTLIST);
 }
 
@@ -55,7 +59,10 @@ export function OrchestratorPicker({
   // worth choosing; then the rest, in the Orchestrators page's order.
   const ordered = useMemo(() => {
     const top = shortlist(orchestrators);
-    const { ranked, fresh } = rankByYield(orchestrators);
+    // One whose keys were compromised can't be chosen.
+    const { ranked, fresh } = rankByYield(
+      orchestrators.filter((o) => !getCompromisedOrchestrator(o.id))
+    );
     return [...top, ...[...ranked, ...fresh].filter((o) => !top.includes(o))];
   }, [orchestrators]);
   const q = query.trim().toLowerCase();
