@@ -7,7 +7,7 @@ import Spinner from "@components/Spinner";
 import Stat from "@components/Stat";
 import { LAYOUT_MAX_WIDTH } from "@layouts/constants";
 import { getLayout } from "@layouts/main";
-import { getPollExtended, PollExtended } from "@lib/api/polls";
+import { getPollExtended, getPollTitle, PollExtended } from "@lib/api/polls";
 import dayjs from "@lib/dayjs";
 import {
   Badge,
@@ -104,7 +104,7 @@ const Poll = () => {
 
   useEffect(() => {
     const init = async () => {
-      if (data && currentRound?.currentL1Block) {
+      if (data?.poll && currentRound?.currentL1Block) {
         const response = await getPollExtended(
           data.poll,
           currentRound.currentL1Block
@@ -140,7 +140,7 @@ const Poll = () => {
     return <PollVotingTable pollId={pollData!.id} />;
   }, [pollData]);
 
-  if (pollError) {
+  if (pollError || (data && !data.poll)) {
     return <FourZeroFour />;
   }
 
@@ -213,7 +213,7 @@ const Poll = () => {
                 </Badge>
               </Flex>
               <Heading size="2" css={{ mb: "$2", fontWeight: 600 }}>
-                {pollData.attributes?.title} (LIP-{pollData.attributes?.lip})
+                {getPollTitle(pollData)}
               </Heading>
               <Text css={{ fontSize: "$1", color: "$neutral11" }}>
                 {pollData.status !== "active" ? (
@@ -463,7 +463,8 @@ const Poll = () => {
                     }}
                   >
                     <MarkdownRenderer>
-                      {pollData.attributes?.text ?? ""}
+                      {pollData.attributes?.text ??
+                        "Couldn't load the proposal text from IPFS."}
                     </MarkdownRenderer>
                   </Card>
                 </Box>

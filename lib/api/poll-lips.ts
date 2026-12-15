@@ -1,7 +1,7 @@
 import fm from "front-matter";
 import { CHAIN_INFO, DEFAULT_CHAIN_ID } from "lib/chains";
 import { fetchWithRetry } from "lib/fetchWithRetry";
-import { IpfsPoll } from "utils/ipfs";
+import { catIpfsJson, IpfsPoll } from "utils/ipfs";
 
 import { PollLip, PollLips } from "./types/get-poll-lips";
 
@@ -89,19 +89,6 @@ async function mapWithConcurrency<T, R>(
   return results;
 }
 
-/** Reads a poll proposal JSON object from Livepeer's IPFS gateway. */
-async function fetchIpfsPoll(ipfsHash: string | undefined | null) {
-  if (!ipfsHash) return null;
-
-  const response = await fetchWithRetry(
-    `https://ipfs.livepeer.com/ipfs/${ipfsHash}`,
-    { method: "GET" },
-    { timeoutMs: UPSTREAM_TIMEOUT_MS }
-  );
-
-  return response.json() as Promise<IpfsPoll>;
-}
-
 /** Fetches proposed LIPs and excludes any that already have an on-chain poll. */
 export async function getPollLips(): Promise<PollLips> {
   const lipsQuery = `
@@ -165,7 +152,7 @@ export async function getPollLips(): Promise<PollLips> {
       pollsData.polls,
       IPFS_CONCURRENCY,
       async (poll) => {
-        const obj = await fetchIpfsPoll(poll?.proposal).catch((err) => {
+        const obj = await catIpfsJson<IpfsPoll>(poll?.proposal).catch((err) => {
           console.warn(
             `[poll-lips] Failed to read poll IPFS object ${poll?.proposal}`,
             err

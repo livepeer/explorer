@@ -103,7 +103,11 @@ const Index = ({ data }: { data: Props }) => {
         }}
       >
         <Heading size="1" css={{ fontWeight: "bold", marginBottom: "$4" }}>
-          Do you support LIP-{data?.poll?.attributes?.lip ?? "ERR"}?
+          Do you support{" "}
+          {data?.poll?.attributes
+            ? `LIP-${data.poll.attributes.lip}`
+            : "this proposal"}
+          ?
         </Heading>
 
         {/* ========== RESULTS SECTION ========== */}
