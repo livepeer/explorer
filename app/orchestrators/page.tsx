@@ -13,16 +13,15 @@ import {
   useIdentity,
 } from "@/components/identity";
 import { CompromisedBadge } from "@/components/orchestrators/compromised";
-import {
-  Card,
-  EmptyState,
-  ErrorNotice,
-  Page,
-  PageHeader,
-} from "@/components/page";
+import { EmptyState, ErrorNotice, Page, PageHeader } from "@/components/page";
 import { useStaking } from "@/components/staking/staking";
 import { Button } from "@/components/ui/button";
 import { Input, Segmented, Skeleton } from "@/components/ui/misc";
+import {
+  PINNED_RANK_CELL,
+  RankAvatarLink,
+  ScrollTable,
+} from "@/components/ui/scroll-table";
 import { SortHeader } from "@/components/ui/sort-header";
 import { Tooltip } from "@/components/ui/tooltip";
 import { trackEvent } from "@/lib/analytics";
@@ -96,10 +95,13 @@ function NameCell({
   return (
     // The cell takes whatever width the visible columns leave (--rest is
     // their combined width), so the name is only cut short when there's no
-    // room; the copy button fits inside that width, not beside it.
+    // room; the copy button fits inside that width, not beside it. On a
+    // phone the table scrolls sideways instead: the rank and avatar are in
+    // a pinned cell of their own (RankAvatarLink), and the name, held narrow,
+    // scrolls away with the figures.
     <span
       className={cn(
-        "group/copy flex max-w-[clamp(10.5rem,calc(100cqw_-_var(--rest)),16rem)] min-w-0 items-center gap-1 [--rest:455px] @min-[726px]:[--rest:545px] @min-[816px]:[--rest:635px] @min-[906px]:[--rest:709px]",
+        "group/copy flex max-w-[6.5rem] md:max-w-[clamp(10.5rem,calc(100cqw_-_var(--rest)),16rem)] min-w-0 items-center gap-1 [--rest:455px] @min-[726px]:[--rest:545px] @min-[816px]:[--rest:635px] @min-[906px]:[--rest:709px]",
         // In the table the Compromised badge sits beside the name, so the
         // cell is wider by the badge: the name keeps the room it had.
         compromised &&
@@ -111,10 +113,15 @@ function NameCell({
         // Fills the cell, so anywhere but the copy button opens the page.
         className="flex min-w-0 flex-1 items-center gap-2 outline-none"
       >
-        <span className="w-5 shrink-0 text-right text-ui-caption text-subtle-foreground tabular-nums">
+        <span className="w-5 shrink-0 text-right text-ui-caption text-subtle-foreground tabular-nums max-md:hidden">
           {rank}
         </span>
-        <Avatar address={o.id} src={avatar} size={28} />
+        <Avatar
+          address={o.id}
+          src={avatar}
+          size={28}
+          className="max-md:hidden"
+        />
         <span className="flex min-w-0 flex-col">
           <span className="truncate text-ui-body text-foreground group-hover:underline group-hover:decoration-foreground/30 group-hover:underline-offset-4">
             {name ?? (
@@ -128,12 +135,18 @@ function NameCell({
               {shortAddress(o.id)}
             </span>
           )}
-          {/* On a phone's card, under the name, where there's room. */}
+          {/* On a phone, under the name, where there's room. */}
           <CompromisedBadge address={o.id} className="mt-1 md:hidden" />
         </span>
       </Link>
       <CompromisedBadge address={o.id} className="hidden md:inline-flex" />
-      {copy && <CopyButton value={o.id} reveal />}
+      {/* Not on a phone: it's always shown on touch, and would take a
+          quarter of the name's width. The orchestrator's page has it. */}
+      {copy && (
+        <span className="contents max-md:hidden">
+          <CopyButton value={o.id} reveal />
+        </span>
+      )}
     </span>
   );
 }
@@ -248,13 +261,21 @@ function AprValue({ o }: { o: Listed }) {
         <span className="cursor-default">{total.toFixed(1)}%</span>
       </Tooltip>
       {lower != null && (
-        <div className="font-sans text-ui-caption text-warm">
+        // Wraps on a phone, so the note doesn't make the first column twice
+        // as wide as its figures.
+        <div className="font-sans text-ui-caption text-warm max-md:whitespace-normal">
           ~{lower.toFixed(1)}% at new cut
         </div>
       )}
     </>
   );
 }
+
+/**
+ * Keeps a group's heading within the visible width of the table (its
+ * container) when the table is wider and scrolls sideways.
+ */
+const HEADING_IN_VIEW = "sticky left-4 w-[calc(100cqw_-_2rem)]";
 
 type Row = {
   o: Listed;
@@ -354,6 +375,93 @@ function OrchestratorTable() {
   };
 
   const totalStake = protocol?.totalActiveStake;
+  // The Delegate column's pin (see the header).
+  const pinned =
+    "sticky right-0 z-10 bg-surface shadow-[-1px_0_0_var(--hairline)]";
+  const pinnedHover =
+    "group-hover:bg-[color-mix(in_oklch,var(--surface),var(--foreground)_2.5%)]";
+  const pinAction = moving
+    ? pinned
+    : "md:sticky md:right-0 md:z-10 md:bg-surface md:shadow-[-1px_0_0_var(--hairline)]";
+  const pinActionHover = moving
+    ? pinnedHover
+    : "md:group-hover:bg-[color-mix(in_oklch,var(--surface),var(--foreground)_2.5%)]";
+
+  const headRow = (
+    <tr className="border-b border-hairline text-ui-caption">
+      {/* A phone pins the rank and avatar only: pinning the name
+                      too took half the screen from the figures. */}
+      <th aria-label="Rank" className={PINNED_RANK_CELL} />
+      <th className="px-1.5 py-2.5 pl-2.5 font-normal text-muted-foreground md:sticky md:left-0 md:z-10 md:bg-surface md:pl-4">
+        Orchestrator
+      </th>
+      <SortHeader
+        className="px-1.5"
+        label="Est. APR"
+        k="apr"
+        sort={sort}
+        dir={dir}
+        onSort={onSort}
+        hint={`${TERMS.estApr} Hover a figure for the split.`}
+      />
+      <SortHeader
+        className="px-1.5"
+        label="Reward calls"
+        k="calls"
+        sort={sort}
+        dir={dir}
+        onSort={onSort}
+        hint={TERMS.rewardCalls}
+      />
+      <SortHeader
+        className="px-1.5"
+        label="Reward cut"
+        k="rewardCut"
+        sort={sort}
+        dir={dir}
+        onSort={onSort}
+        hint={TERMS.rewardCut}
+      />
+      <SortHeader
+        className="px-1.5"
+        label="Fee share"
+        k="feeShare"
+        sort={sort}
+        dir={dir}
+        onSort={onSort}
+        hint={TERMS.feeShare}
+      />
+      <SortHeader
+        className="hidden max-md:table-cell @min-[816px]:table-cell px-1.5"
+        label="30d fees"
+        k="fees"
+        sort={sort}
+        dir={dir}
+        onSort={onSort}
+      />
+      <SortHeader
+        className="hidden max-md:table-cell @min-[726px]:table-cell px-1.5"
+        label="Total stake"
+        k="stake"
+        sort={sort}
+        dir={dir}
+        onSort={onSort}
+      />
+      <SortHeader
+        className="hidden max-md:table-cell @min-[906px]:table-cell px-1.5"
+        label="Delegators"
+        k="delegators"
+        sort={sort}
+        dir={dir}
+        onSort={onSort}
+      />
+      {/* Pinned like the name, so the action stays in view however
+                      far the table scrolls. On a phone two pinned columns
+                      would leave the figures no room, so it's the last
+                      column, unless you're here to pick where to move. */}
+      <th className={cn("px-1.5 py-2.5", pinAction)} aria-label="Actions" />
+    </tr>
+  );
 
   return (
     <>
@@ -421,252 +529,136 @@ function OrchestratorTable() {
         />
       ) : (
         <>
-          {/* Phones: condensed cards with the figures that decide a delegation. */}
-          <Card className="divide-y divide-(--hairline) md:hidden">
-            {isPending &&
-              Array.from({ length: 6 }).map((_, i) => (
-                <div key={i} className="flex items-center gap-3 p-4">
-                  <Skeleton className="size-7 rounded-full" />
-                  <Skeleton className="h-3.5 w-1/2" />
-                </div>
-              ))}
-            {rows.map(({ o, rank }, i) => (
-              <Fragment key={o.id}>
-                {i === firstFresh && <FreshHeading className="px-4 py-3" />}
-                {i === firstCompromised && (
-                  <CompromisedHeading className="px-4 py-3" />
-                )}
-                <div className="flex flex-col gap-3 p-4">
-                  <div className="flex items-center justify-between gap-3">
-                    <NameCell o={o} rank={rank} />
-                    <Button
-                      size="xs"
-                      disabled={Boolean(getCompromisedOrchestrator(o.id))}
-                      onClick={() =>
-                        open({ kind: "delegate", to: o.id, account })
-                      }
-                    >
-                      {moving ? "Switch here" : "Delegate"}
-                    </Button>
-                  </div>
-                  <dl className="grid grid-cols-3 gap-3 pl-9">
-                    {[
-                      ["Est. APR", <AprValue key="apr" o={o} />],
-                      [
-                        "Cut · Share",
-                        <>
-                          <CutValue o={o} /> · {pct(o.feeShare)}
-                        </>,
-                      ],
-                      ["Stake", formatLPT(o.totalStake, { compact: true })],
-                    ].map(([label, value]) => (
-                      <div
-                        key={String(label)}
-                        className="flex min-w-0 flex-col gap-0.5"
-                      >
-                        <dt className="text-ui-caption text-muted-foreground">
-                          {label}
-                        </dt>
-                        <dd className="truncate text-ui-body tabular-nums">
-                          {value}
-                        </dd>
+          {/* From a tablet up, columns appear as the table has room for them
+              (it measures itself, not the screen), most useful first, so
+              nothing sits out of sight behind a sideways scroll. Each
+              threshold leaves room for a typical name beside the columns it
+              adds. A phone can't fit even the first few, so there the table
+              has every column and scrolls sideways under a pinned rank and
+              avatar, with the yield first. */}
+          <ScrollTable
+            className="@container"
+            tableClassName="w-full text-left text-ui-body"
+            head={headRow}
+            // Not while the action is pinned to the right edge.
+            fade={!moving}
+            after={
+              !isPending &&
+              rows.length === 0 && (
+                <EmptyState
+                  title="No orchestrators match"
+                  description="Try a different name or address, or clear the filter."
+                />
+              )
+            }
+          >
+            <tbody>
+              {isPending &&
+                Array.from({ length: 10 }).map((_, i) => (
+                  <tr
+                    key={i}
+                    className="h-14 border-b border-hairline last:border-0"
+                  >
+                    <td className="px-4 py-2" colSpan={10}>
+                      <div className="flex items-center gap-3">
+                        <Skeleton className="size-7 rounded-full" />
+                        <Skeleton className="h-3.5 w-40" />
+                        <Skeleton className="ml-auto h-3.5 w-1/2" />
                       </div>
-                    ))}
-                  </dl>
-                  <div className="flex items-center gap-3 pl-9">
-                    <span className="text-ui-caption text-muted-foreground">
-                      Reward calls
-                    </span>
-                    <CallsMeter calls={o.rewardCalls} window={o.rewardWindow} />
-                  </div>
-                </div>
-              </Fragment>
-            ))}
-            {!isPending && rows.length === 0 && (
-              <EmptyState title="No orchestrators match" />
-            )}
-          </Card>
-          {/* Columns appear as the table has room for them (it measures itself,
-              not the screen), most useful first, so nothing sits out of
-              sight behind a sideways scroll. Each threshold leaves room for
-              a typical name beside the columns it adds. An orchestrator's
-              page has the rest. */}
-          <Card className="@container hidden overflow-x-auto md:block">
-            <table className="w-full text-left text-ui-body">
-              <thead>
-                <tr className="border-b border-hairline text-ui-caption">
-                  <th className="sticky left-0 z-10 bg-surface px-1.5 py-2.5 pl-4 font-normal text-muted-foreground">
-                    Orchestrator
-                  </th>
-                  <SortHeader
-                    className="px-1.5"
-                    label="Est. APR"
-                    k="apr"
-                    sort={sort}
-                    dir={dir}
-                    onSort={onSort}
-                    hint={`${TERMS.estApr} Hover a figure for the split.`}
-                  />
-                  <SortHeader
-                    className="px-1.5"
-                    label="Reward calls"
-                    k="calls"
-                    sort={sort}
-                    dir={dir}
-                    onSort={onSort}
-                    hint={TERMS.rewardCalls}
-                  />
-                  <SortHeader
-                    className="px-1.5"
-                    label="Reward cut"
-                    k="rewardCut"
-                    sort={sort}
-                    dir={dir}
-                    onSort={onSort}
-                    hint={TERMS.rewardCut}
-                  />
-                  <SortHeader
-                    className="px-1.5"
-                    label="Fee share"
-                    k="feeShare"
-                    sort={sort}
-                    dir={dir}
-                    onSort={onSort}
-                    hint={TERMS.feeShare}
-                  />
-                  <SortHeader
-                    className="hidden @min-[816px]:table-cell px-1.5"
-                    label="30d fees"
-                    k="fees"
-                    sort={sort}
-                    dir={dir}
-                    onSort={onSort}
-                  />
-                  <SortHeader
-                    className="hidden @min-[726px]:table-cell px-1.5"
-                    label="Total stake"
-                    k="stake"
-                    sort={sort}
-                    dir={dir}
-                    onSort={onSort}
-                  />
-                  <SortHeader
-                    className="hidden @min-[906px]:table-cell px-1.5"
-                    label="Delegators"
-                    k="delegators"
-                    sort={sort}
-                    dir={dir}
-                    onSort={onSort}
-                  />
-                  {/* Pinned like the name, so the action stays in view however
-                      far the table scrolls. */}
-                  <th
-                    className="sticky right-0 z-10 bg-surface px-1.5 py-2.5 shadow-[-1px_0_0_var(--hairline)]"
-                    aria-label="Actions"
-                  />
-                </tr>
-              </thead>
-              <tbody>
-                {isPending &&
-                  Array.from({ length: 10 }).map((_, i) => (
-                    <tr
-                      key={i}
-                      className="h-14 border-b border-hairline last:border-0"
-                    >
-                      <td className="px-4 py-2" colSpan={9}>
-                        <div className="flex items-center gap-3">
-                          <Skeleton className="size-7 rounded-full" />
-                          <Skeleton className="h-3.5 w-40" />
-                          <Skeleton className="ml-auto h-3.5 w-1/2" />
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                {rows.map(({ o, rank }, i) => {
-                  const share = totalStake
-                    ? (o.totalStake / totalStake) * 100
-                    : null;
-                  return (
-                    <Fragment key={o.id}>
-                      {i === firstFresh && (
-                        <tr className="border-b border-hairline">
-                          <td colSpan={9} className="px-4 py-3">
-                            <FreshHeading />
-                          </td>
-                        </tr>
-                      )}
-                      {i === firstCompromised && (
-                        <tr className="border-b border-hairline">
-                          <td colSpan={9} className="px-4 py-3">
-                            <CompromisedHeading />
-                          </td>
-                        </tr>
-                      )}
-                      <tr className="h-14 group border-b border-hairline transition-colors last:border-0 hover:bg-hover/60">
-                        <td className="sticky left-0 z-10 bg-surface px-1.5 py-2 pl-1 group-hover:bg-[color-mix(in_oklch,var(--surface),var(--foreground)_2.5%)]">
-                          <NameCell o={o} rank={rank} copy />
-                        </td>
-                        <td className="px-1.5 py-2 text-right text-ui-body whitespace-nowrap tabular-nums">
-                          <AprValue o={o} />
-                        </td>
-                        <td className="px-1.5 py-2 text-right">
-                          <CallsMeter
-                            calls={o.rewardCalls}
-                            window={o.rewardWindow}
-                          />
-                        </td>
-                        <td className="px-1.5 py-2 text-right text-ui-body whitespace-nowrap tabular-nums">
-                          <CutValue o={o} />
-                        </td>
-                        <td className="px-1.5 py-2 text-right text-ui-body whitespace-nowrap tabular-nums">
-                          {o.feeShare.toFixed(o.feeShare % 1 ? 1 : 0)}%
-                        </td>
-                        <td className="hidden @min-[816px]:table-cell px-1.5 py-2 text-right text-ui-body whitespace-nowrap text-muted-foreground tabular-nums">
-                          {o.thirtyDayVolumeETH > 0
-                            ? formatETH(o.thirtyDayVolumeETH)
-                            : "—"}
-                        </td>
-                        <td className="hidden @min-[726px]:table-cell px-1.5 py-2 text-right">
-                          <div className="text-ui-body whitespace-nowrap tabular-nums">
-                            {formatLPT(o.totalStake, { compact: true })}
-                          </div>
-                          {share != null && (
-                            <div className="text-ui-caption text-subtle-foreground tabular-nums">
-                              {share.toFixed(2)}%
-                            </div>
-                          )}
-                        </td>
-                        <td className="hidden @min-[906px]:table-cell px-1.5 py-2 text-right text-ui-body whitespace-nowrap text-muted-foreground tabular-nums">
-                          {o.delegatorCount >= 1000
-                            ? "1,000+"
-                            : o.delegatorCount.toLocaleString()}
-                        </td>
-                        <td className="sticky right-0 z-10 bg-surface px-1.5 py-2 pr-2 text-right shadow-[-1px_0_0_var(--hairline)] group-hover:bg-[color-mix(in_oklch,var(--surface),var(--foreground)_2.5%)]">
-                          {/* Always shown: on hover alone it never appeared
-                              on a touch screen. */}
-                          <Button
-                            size="xs"
-                            disabled={Boolean(getCompromisedOrchestrator(o.id))}
-                            onClick={() =>
-                              open({ kind: "delegate", to: o.id, account })
-                            }
-                          >
-                            {moving ? "Switch here" : "Delegate"}
-                          </Button>
+                    </td>
+                  </tr>
+                ))}
+              {rows.map(({ o, rank }, i) => {
+                const share = totalStake
+                  ? (o.totalStake / totalStake) * 100
+                  : null;
+                return (
+                  <Fragment key={o.id}>
+                    {i === firstFresh && (
+                      <tr className="border-b border-hairline">
+                        <td colSpan={10} className="px-4 py-3">
+                          <FreshHeading className={HEADING_IN_VIEW} />
                         </td>
                       </tr>
-                    </Fragment>
-                  );
-                })}
-              </tbody>
-            </table>
-            {!isPending && rows.length === 0 && (
-              <EmptyState
-                title="No orchestrators match"
-                description="Try a different name or address, or clear the filter."
-              />
-            )}
-          </Card>
+                    )}
+                    {i === firstCompromised && (
+                      <tr className="border-b border-hairline">
+                        <td colSpan={10} className="px-4 py-3">
+                          <CompromisedHeading className={HEADING_IN_VIEW} />
+                        </td>
+                      </tr>
+                    )}
+                    <tr className="h-14 group border-b border-hairline transition-colors last:border-0 hover:bg-hover/60">
+                      <td className={cn(PINNED_RANK_CELL, "py-2 pr-2 pl-1")}>
+                        <RankAvatarLink
+                          address={o.id}
+                          href={`/orchestrators/${o.id}`}
+                          rank={rank}
+                        />
+                      </td>
+                      <td className="px-1.5 py-2 pl-2.5 md:sticky md:left-0 md:z-10 md:bg-surface md:pl-1 md:group-hover:bg-[color-mix(in_oklch,var(--surface),var(--foreground)_2.5%)]">
+                        <NameCell o={o} rank={rank} copy />
+                      </td>
+                      <td className="px-1.5 py-2 text-right text-ui-body whitespace-nowrap tabular-nums">
+                        <AprValue o={o} />
+                      </td>
+                      <td className="px-1.5 py-2 text-right">
+                        <CallsMeter
+                          calls={o.rewardCalls}
+                          window={o.rewardWindow}
+                        />
+                      </td>
+                      <td className="px-1.5 py-2 text-right text-ui-body whitespace-nowrap tabular-nums">
+                        <CutValue o={o} />
+                      </td>
+                      <td className="px-1.5 py-2 text-right text-ui-body whitespace-nowrap tabular-nums">
+                        {o.feeShare.toFixed(o.feeShare % 1 ? 1 : 0)}%
+                      </td>
+                      <td className="hidden max-md:table-cell @min-[816px]:table-cell px-1.5 py-2 text-right text-ui-body whitespace-nowrap text-muted-foreground tabular-nums">
+                        {o.thirtyDayVolumeETH > 0
+                          ? formatETH(o.thirtyDayVolumeETH)
+                          : "—"}
+                      </td>
+                      <td className="hidden max-md:table-cell @min-[726px]:table-cell px-1.5 py-2 text-right">
+                        <div className="text-ui-body whitespace-nowrap tabular-nums">
+                          {formatLPT(o.totalStake, { compact: true })}
+                        </div>
+                        {share != null && (
+                          <div className="text-ui-caption text-subtle-foreground tabular-nums">
+                            {share.toFixed(2)}%
+                          </div>
+                        )}
+                      </td>
+                      <td className="hidden max-md:table-cell @min-[906px]:table-cell px-1.5 py-2 text-right text-ui-body whitespace-nowrap text-muted-foreground tabular-nums">
+                        {o.delegatorCount >= 1000
+                          ? "1,000+"
+                          : o.delegatorCount.toLocaleString()}
+                      </td>
+                      <td
+                        className={cn(
+                          "px-1.5 py-2 pr-2 text-right max-md:pr-3",
+                          pinAction,
+                          pinActionHover
+                        )}
+                      >
+                        {/* Always shown: on hover alone it never appeared
+                              on a touch screen. */}
+                        <Button
+                          size="xs"
+                          disabled={Boolean(getCompromisedOrchestrator(o.id))}
+                          onClick={() =>
+                            open({ kind: "delegate", to: o.id, account })
+                          }
+                        >
+                          {moving ? "Switch here" : "Delegate"}
+                        </Button>
+                      </td>
+                    </tr>
+                  </Fragment>
+                );
+              })}
+            </tbody>
+          </ScrollTable>
         </>
       )}
       {data && (

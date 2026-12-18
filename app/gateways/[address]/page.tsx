@@ -31,6 +31,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { InlineSkeleton, Skeleton, StatusDot } from "@/components/ui/misc";
+import { ScrollTable } from "@/components/ui/scroll-table";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/cn";
 import { addressUrl } from "@/lib/config";
@@ -73,82 +74,86 @@ function Payouts({
     );
   }
   return (
-    <Card className="overflow-x-auto">
-      <table className="w-full min-w-[560px] text-left">
-        <thead>
-          <tr className="border-b border-hairline text-ui-caption text-muted-foreground">
-            <th className="px-4 py-2.5 font-normal">Orchestrator</th>
-            <th className="px-4 py-2.5 font-normal">Share</th>
-            <th className="px-4 py-2.5 text-right font-normal">Fees</th>
-            <th className="px-4 py-2.5 text-right font-normal">Tickets</th>
-            <th className="px-4 py-2.5 text-right font-normal">Last paid</th>
-          </tr>
-        </thead>
-        <tbody>
-          {top.map((r) => {
-            const share = payouts.total > 0 ? r.fees / payouts.total : 0;
-            return (
-              <tr
-                key={r.id}
-                className="border-b border-hairline last:border-0 hover:bg-hover/60"
-              >
-                <td className="px-4 py-2.5">
-                  <span className="flex items-center gap-2">
-                    <Identity
-                      address={r.id}
-                      size={22}
-                      href={`/orchestrators/${r.id}`}
-                      copy
-                      badge={
-                        r.id === address && (
-                          <Badge tone="warning">Its own orchestrator</Badge>
-                        )
-                      }
+    <ScrollTable
+      tableClassName="w-full min-w-[560px] text-left"
+      head={
+        <tr className="border-b border-hairline text-ui-caption text-muted-foreground">
+          <th className="px-4 py-2.5 font-normal">Orchestrator</th>
+          <th className="px-4 py-2.5 font-normal">Share</th>
+          <th className="px-4 py-2.5 text-right font-normal">Fees</th>
+          <th className="px-4 py-2.5 text-right font-normal">Tickets</th>
+          <th className="px-4 py-2.5 text-right font-normal">Last paid</th>
+        </tr>
+      }
+      after={
+        <>
+          {(payouts.recipients.length > top.length || payouts.truncated) && (
+            <p className="border-t border-hairline px-4 py-2.5 text-ui-caption text-muted-foreground">
+              {payouts.recipients.length > top.length &&
+                `Showing top ${top.length} of ${payouts.recipients.length}. `}
+              {payouts.truncated &&
+                "Counted from the most recent 10,000 tickets, so totals may run low."}
+            </p>
+          )}
+        </>
+      }
+    >
+      <tbody>
+        {top.map((r) => {
+          const share = payouts.total > 0 ? r.fees / payouts.total : 0;
+          return (
+            <tr
+              key={r.id}
+              className="border-b border-hairline last:border-0 hover:bg-hover/60"
+            >
+              <td className="px-4 py-2.5">
+                <span className="flex items-center gap-2">
+                  <Identity
+                    address={r.id}
+                    size={22}
+                    href={`/orchestrators/${r.id}`}
+                    copy
+                    badge={
+                      r.id === address && (
+                        <Badge tone="warning">Its own orchestrator</Badge>
+                      )
+                    }
+                  />
+                </span>
+              </td>
+              <td className="px-4 py-2.5">
+                <span className="flex items-center gap-2.5">
+                  <span
+                    className="flex h-1.5 w-20 overflow-hidden rounded-full bg-foreground/8"
+                    aria-hidden="true"
+                  >
+                    <span
+                      className={cn(
+                        "h-full rounded-full",
+                        r.self ? "bg-warm" : "bg-foreground/60"
+                      )}
+                      style={{ width: `${Math.max(share * 100, 1.5)}%` }}
                     />
                   </span>
-                </td>
-                <td className="px-4 py-2.5">
-                  <span className="flex items-center gap-2.5">
-                    <span
-                      className="flex h-1.5 w-20 overflow-hidden rounded-full bg-foreground/8"
-                      aria-hidden="true"
-                    >
-                      <span
-                        className={cn(
-                          "h-full rounded-full",
-                          r.self ? "bg-warm" : "bg-foreground/60"
-                        )}
-                        style={{ width: `${Math.max(share * 100, 1.5)}%` }}
-                      />
-                    </span>
-                    <span className="text-ui-caption text-muted-foreground tabular-nums">
-                      {(share * 100).toFixed(share < 0.1 ? 1 : 0)}%
-                    </span>
+                  <span className="text-ui-caption text-muted-foreground tabular-nums">
+                    {(share * 100).toFixed(share < 0.1 ? 1 : 0)}%
                   </span>
-                </td>
-                <td className="px-4 py-2.5 text-right text-ui-body tabular-nums">
-                  {formatETH(r.fees)}
-                </td>
-                <td className="px-4 py-2.5 text-right text-ui-body text-muted-foreground tabular-nums">
-                  {r.tickets.toLocaleString()}
-                </td>
-                <td className="px-4 py-2.5 text-right text-[13px] whitespace-nowrap text-muted-foreground">
-                  {formatRelativeTime(r.lastPaid)}
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-      {(payouts.recipients.length > top.length || payouts.truncated) && (
-        <p className="border-t border-hairline px-4 py-2.5 text-ui-caption text-muted-foreground">
-          {payouts.recipients.length > top.length &&
-            `Showing top ${top.length} of ${payouts.recipients.length}. `}
-          {payouts.truncated &&
-            "Counted from the most recent 10,000 tickets, so totals may run low."}
-        </p>
-      )}
-    </Card>
+                </span>
+              </td>
+              <td className="px-4 py-2.5 text-right text-ui-body tabular-nums">
+                {formatETH(r.fees)}
+              </td>
+              <td className="px-4 py-2.5 text-right text-ui-body text-muted-foreground tabular-nums">
+                {r.tickets.toLocaleString()}
+              </td>
+              <td className="px-4 py-2.5 text-right text-[13px] whitespace-nowrap text-muted-foreground">
+                {formatRelativeTime(r.lastPaid)}
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </ScrollTable>
   );
 }
 
