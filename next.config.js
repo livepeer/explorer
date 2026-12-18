@@ -92,6 +92,12 @@ const nextConfig = {
         destination: "/governance/proposals/:proposal",
         permanent: true,
       },
+      // The previous explorer's release notes moved to livepeer.org.
+      {
+        source: "/whats-new",
+        destination: "https://livepeer.org/changelog",
+        permanent: false,
+      },
     ];
   },
 };
