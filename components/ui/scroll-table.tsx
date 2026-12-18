@@ -19,6 +19,13 @@ import { shortAddress } from "@/lib/format";
  *   column widths, that follows its sideways scroll. The table's own header
  *   keeps its place beneath, and sets those widths.
  *
+ * The copy is only a picture of the header: hidden from screen readers and
+ * out of the tab order. The table's own header stays the real one, so
+ * assistive technology reads its labels and sort state with the cells, and
+ * the keyboard reaches its buttons. While one of them has focus it's shown
+ * in place of the copy, so the focus is visible and scrolling to reveal it
+ * moves the rows too.
+ *
  * From a tablet up it's a plain scrolling card.
  */
 export function ScrollTable({
@@ -65,16 +72,31 @@ export function ScrollTable({
   // After every render, since new rows or a new sort can change a column's
   // width without changing the table's; the state only changes if they did.
   useEffect(measure);
+  // The header cells too: a name that resolves late in one row can move
+  // the columns about without changing the table's size or rendering this.
   useEffect(() => {
     const observer = new ResizeObserver(measure);
     if (scroller.current) observer.observe(scroller.current);
     if (table.current) observer.observe(table.current);
+    table.current
+      ?.querySelectorAll("thead th")
+      .forEach((th) => observer.observe(th));
     return () => observer.disconnect();
-  }, [measure]);
+  }, [measure, columns.length]);
+
+  // Keep the copy's buttons out of the tab order; a tap still reaches them.
+  useEffect(() => {
+    pinnedHead.current
+      ?.querySelectorAll<HTMLElement>("button, a[href], [tabindex]")
+      .forEach((el) => el.setAttribute("tabindex", "-1"));
+  });
 
   return (
-    <div className="relative">
-      <div className="sticky top-14 z-20 h-0 md:hidden">
+    <div className="group/scroll-table relative">
+      <div
+        aria-hidden="true"
+        className="sticky top-14 z-20 h-0 group-has-[thead:focus-within]/scroll-table:hidden md:hidden"
+      >
         <div
           ref={pinnedHead}
           className="overflow-hidden rounded-t-md border border-b-0 border-hairline bg-surface"
@@ -101,7 +123,9 @@ export function ScrollTable({
         )}
       >
         <table ref={table} className={tableClassName}>
-          <thead className="max-md:invisible">{head}</thead>
+          <thead className="max-md:opacity-0 max-md:focus-within:opacity-100">
+            {head}
+          </thead>
           {children}
         </table>
         {/* Stays in view when the table is scrolled sideways. */}
