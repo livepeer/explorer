@@ -14,9 +14,9 @@ stake in it.
   round, with early warnings when an orchestrator slips. Delegate, move or
   withdraw stake from wherever it's relevant.
 
-| Portfolio                                                     | Network                                   |
-| ------------------------------------------------------------- | ----------------------------------------- |
-| ![The portfolio view, with three wallets](docs/portfolio.png) | ![The network overview](docs/network.png) |
+| Network                                   | Portfolio                                                     |
+| ----------------------------------------- | ------------------------------------------------------------- |
+| ![The network overview](docs/network.png) | ![The portfolio view, with three wallets](docs/portfolio.png) |
 
 ## What's in it
 
