@@ -163,7 +163,7 @@ export function RankAvatarLink({
     <Link
       href={href}
       aria-label={name ?? shortAddress(address)}
-      className="flex items-center gap-2 outline-none"
+      className="-m-1 flex items-center gap-2 rounded-sm p-1 outline-none focus-visible:ring-1 focus-visible:ring-green-bright/40"
     >
       <span className="w-5 shrink-0 text-right text-ui-caption text-subtle-foreground tabular-nums">
         {rank}
