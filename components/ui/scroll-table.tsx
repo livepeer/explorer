@@ -95,7 +95,7 @@ export function ScrollTable({
     <div className="group/scroll-table relative">
       <div
         aria-hidden="true"
-        className="sticky top-14 z-20 h-0 group-has-[thead:focus-within]/scroll-table:hidden md:hidden"
+        className="sticky top-14 z-20 h-0 group-has-[thead[data-real-head]:focus-within]/scroll-table:hidden md:hidden"
       >
         <div
           ref={pinnedHead}
@@ -123,7 +123,12 @@ export function ScrollTable({
         )}
       >
         <table ref={table} className={tableClassName}>
-          <thead className="max-md:opacity-0 max-md:focus-within:opacity-100">
+          <thead
+            // Only focus here hides the copy: a tap focuses the copy's own
+            // buttons, and hiding it then would swallow the tap.
+            data-real-head=""
+            className="max-md:opacity-0 max-md:focus-within:opacity-100"
+          >
             {head}
           </thead>
           {children}
