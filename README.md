@@ -11,8 +11,8 @@ stake in it.
   proposals and LIP polls, and a live feed of protocol activity.
 - **Manage your stake**: the default view is a **portfolio** of stake,
   rewards and fees for every wallet you care about, reconstructed round by
-  round, with early warnings when an orchestrator slips, and delegating,
-  moving and withdrawing stake from wherever it's relevant.
+  round, with early warnings when an orchestrator slips. Delegate, move or
+  withdraw stake from wherever it's relevant.
 
 | Portfolio                                                     | Network                                   |
 | ------------------------------------------------------------- | ----------------------------------------- |
