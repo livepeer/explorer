@@ -3,11 +3,20 @@
 ![Node.js](https://img.shields.io/badge/node-%3E%3D24.0.0-brightgreen)
 ![pnpm](https://img.shields.io/badge/pnpm-%3E%3D10.33.0-blue)
 
-The Livepeer Explorer is where LPT holders manage their stake. The default
-view is a **portfolio**: stake, rewards and fees for every wallet you care
-about, reconstructed round by round, with early warnings when an orchestrator
-slips. Around it sit the orchestrator directory, network health, governance
-and a live activity feed.
+The Livepeer Explorer is for exploring the Livepeer network and for managing
+stake in it.
+
+- **Explore the network**: orchestrators ranked by what they pay delegators,
+  the gateways paying for work, round-by-round network health, treasury
+  proposals and LIP polls, and a live feed of protocol activity.
+- **Manage your stake**: the default view is a **portfolio** of stake,
+  rewards and fees for every wallet you care about, reconstructed round by
+  round, with early warnings when an orchestrator slips, and delegating,
+  moving and withdrawing stake from wherever it's relevant.
+
+| Portfolio                                                     | Network                                   |
+| ------------------------------------------------------------- | ----------------------------------------- |
+| ![The portfolio view, with three wallets](docs/portfolio.png) | ![The network overview](docs/network.png) |
 
 ## What's in it
 
