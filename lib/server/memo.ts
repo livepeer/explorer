@@ -40,9 +40,17 @@ export async function readCapped(
   res: Response,
   maxBytes: number
 ): Promise<string> {
+  return new TextDecoder().decode(await readCappedBytes(res, maxBytes));
+}
+
+/** {@link readCapped}, as bytes: for images and other binary bodies. */
+export async function readCappedBytes(
+  res: Response,
+  maxBytes: number
+): Promise<Uint8Array<ArrayBuffer>> {
   const declared = Number(res.headers.get("content-length"));
   if (declared > maxBytes) throw new Error("Response too large");
-  if (!res.body) return "";
+  if (!res.body) return new Uint8Array(0);
   const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -62,7 +70,7 @@ export async function readCapped(
     all.set(c, at);
     at += c.byteLength;
   }
-  return new TextDecoder().decode(all);
+  return all;
 }
 
 /** An IPFS content identifier: CIDv0 (Qm…) or a base32 CIDv1 (b…). */
