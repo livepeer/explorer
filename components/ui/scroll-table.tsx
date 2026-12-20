@@ -17,7 +17,10 @@ import { shortAddress } from "@/lib/format";
  *   The table can't pin its own: scrolling sideways makes its card the box
  *   a sticky header would stick to. So a copy is laid over it, with its
  *   column widths, that follows its sideways scroll. The table's own header
- *   keeps its place beneath, and sets those widths.
+ *   keeps its place beneath, and sets those widths. The following is done
+ *   by a scroll-driven animation (`.scroll-table` in globals.css), so the
+ *   browser moves both together: moved from a scroll event, the copy
+ *   trails the rows by a frame and its labels jiggle.
  *
  * The copy is only a picture of the header: hidden from screen readers and
  * out of the tab order. The table's own header stays the real one, so
@@ -52,12 +55,22 @@ export function ScrollTable({
   const pinnedHead = useRef<HTMLDivElement>(null);
   const [moreRight, setMoreRight] = useState(false);
   const [columns, setColumns] = useState<number[]>([]);
+  const [scrollRange, setScrollRange] = useState(0);
+
+  const onScroll = useCallback(() => {
+    const el = scroller.current;
+    if (!el) return;
+    setMoreRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 8);
+    // Only for browsers without scroll-driven animations.
+    if (pinnedHead.current && !CSS.supports("timeline-scope: --x"))
+      pinnedHead.current.scrollLeft = el.scrollLeft;
+  }, []);
 
   const measure = useCallback(() => {
     const el = scroller.current;
     if (!el) return;
-    setMoreRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 8);
-    if (pinnedHead.current) pinnedHead.current.scrollLeft = el.scrollLeft;
+    onScroll();
+    setScrollRange(el.scrollWidth - el.clientWidth);
     const widths = Array.from(
       table.current?.querySelectorAll("thead th") ?? [],
       (th) => th.getBoundingClientRect().width
@@ -67,7 +80,7 @@ export function ScrollTable({
         ? was
         : widths
     );
-  }, []);
+  }, [onScroll]);
 
   // After every render, since new rows or a new sort can change a column's
   // width without changing the table's; the state only changes if they did.
@@ -92,14 +105,17 @@ export function ScrollTable({
   });
 
   return (
-    <div className="group/scroll-table relative">
+    <div
+      className="scroll-table group/scroll-table relative"
+      style={{ "--scroll-range": `${scrollRange}px` } as React.CSSProperties}
+    >
       <div
         aria-hidden="true"
         className="sticky top-14 z-20 h-0 group-has-[thead[data-real-head]:focus-within]/scroll-table:hidden md:hidden"
       >
         <div
           ref={pinnedHead}
-          className="overflow-hidden rounded-t-md border border-b-0 border-hairline bg-surface"
+          className="scroll-table-copy overflow-hidden rounded-t-md border border-b-0 border-hairline bg-surface"
         >
           <table
             className={cn(tableClassName, "table-fixed")}
@@ -116,9 +132,10 @@ export function ScrollTable({
       </div>
       <div
         ref={scroller}
-        onScroll={measure}
+        onScroll={onScroll}
         className={cn(
-          "surface overflow-x-auto overscroll-x-contain",
+          // No bounce past the ends: the copy couldn't follow it.
+          "scroll-table-scroller surface overflow-x-auto overscroll-x-none",
           className
         )}
       >
