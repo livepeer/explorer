@@ -5,7 +5,7 @@ import { Check, Copy } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useMemo, useState } from "react";
 import { normalize } from "viem/ens";
-import { useConfig, useEnsAvatar, useEnsName } from "wagmi";
+import { useConfig, useEnsName, useEnsText } from "wagmi";
 import { getEnsNameQueryOptions } from "wagmi/query";
 
 import { Tooltip } from "@/components/ui/tooltip";
@@ -25,8 +25,11 @@ export function useIdentity(address?: string | null) {
   } catch {
     normalized = undefined;
   }
-  const { data: avatar } = useEnsAvatar({
+  // Only whether the name has an avatar is read here. The image comes from
+  // our own route, resized, rather than from wherever the record points.
+  const { data: avatarRecord } = useEnsText({
     name: normalized,
+    key: "avatar",
     chainId: L1_CHAIN.id,
     query: {
       enabled: Boolean(normalized),
@@ -36,7 +39,10 @@ export function useIdentity(address?: string | null) {
   });
   return {
     name: ensName ?? null,
-    avatar: avatar ?? null,
+    avatar:
+      normalized && avatarRecord
+        ? `/api/ens-data/image/${encodeURIComponent(normalized)}`
+        : null,
     display: ensName ?? shortAddress(address ?? ""),
   };
 }
