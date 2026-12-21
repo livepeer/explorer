@@ -18,22 +18,19 @@ import { getBytecode } from "wagmi/actions";
 import { Button } from "@/components/ui/button";
 import { SafeProposed } from "@/components/wallet/safe-proposed";
 import { poll as pollAbi } from "@/lib/abis/Poll";
+import {
+  trackSafeProposal,
+  trackTransaction,
+  trackTransactionFailed,
+  type TxAction,
+} from "@/lib/analytics";
 import { cn } from "@/lib/cn";
 import { L2_CHAIN, txUrl } from "@/lib/config";
 import { useIsSafe } from "@/lib/hooks/safe";
 import { refreshWhenIndexed } from "@/lib/subgraph/sync";
-import { REVERTED } from "@/lib/tx";
+import { notSwitched, REVERTED, TxBlocked, txErrorMessage } from "@/lib/tx";
 
 type Hash = `0x${string}`;
-
-function errorMessage(e: unknown) {
-  const msg =
-    e instanceof Error
-      ? (e as { shortMessage?: string }).shortMessage ?? e.message
-      : String(e);
-  if (/user rejected|denied/i.test(msg)) return "Request rejected in wallet";
-  return msg.split("\n")[0];
-}
 
 /**
  * Choice buttons, optional reason, one primary action. The parent supplies
@@ -41,6 +38,7 @@ function errorMessage(e: unknown) {
  * component owns wallet/chain gating, tx stages and the confirmation toast.
  */
 export function VoteForm({
+  action,
   choices,
   withReason = false,
   send,
@@ -48,6 +46,8 @@ export function VoteForm({
   onConfirmed,
   note,
 }: {
+  /** The vote, as counted (lib/analytics.ts). */
+  action: TxAction;
   choices: { value: number; label: string }[];
   withReason?: boolean;
   send: (choice: number, reason: string) => Promise<Hash>;
@@ -55,7 +55,8 @@ export function VoteForm({
   onConfirmed?: () => void;
   note?: React.ReactNode;
 }) {
-  const { isConnected, chainId, address } = useAccount();
+  const { isConnected, chainId, address, connector } = useAccount();
+  const config = useConfig();
   const { openConnectModal } = useConnectModal();
   const { switchChainAsync, isPending: switching } = useSwitchChain();
   const queryClient = useQueryClient();
@@ -105,7 +106,7 @@ export function VoteForm({
   }, [succeeded]);
 
   useEffect(() => {
-    if (receipt.isError) setError(errorMessage(receipt.error));
+    if (receipt.isError) setError(txErrorMessage(receipt.error));
     else if (reverted) setError(REVERTED);
   }, [receipt.isError, receipt.error, reverted]);
 
@@ -170,9 +171,20 @@ export function VoteForm({
     setError(null);
     setSigning(true);
     try {
-      setHash(await send(choice, reason.trim()));
+      const h = await send(choice, reason.trim());
+      setHash(h);
+      // Known by now: the button waits for the Safe check.
+      if (isSafe) trackSafeProposal(action);
+      else
+        trackTransaction(config, {
+          action,
+          hash: h,
+          chainId: L2_CHAIN.id,
+          connector: connector?.type,
+        });
     } catch (e) {
-      setError(errorMessage(e));
+      setError(txErrorMessage(e));
+      trackTransactionFailed(action, e);
     } finally {
       setSigning(false);
     }
@@ -241,9 +253,10 @@ export function VoteForm({
           className="w-full"
           disabled={switching}
           onClick={() =>
-            switchChainAsync({ chainId: L2_CHAIN.id }).catch((e) =>
-              setError(errorMessage(e))
-            )
+            switchChainAsync({ chainId: L2_CHAIN.id }).catch((e) => {
+              setError(txErrorMessage(e));
+              trackTransactionFailed(action, notSwitched(e));
+            })
           }
         >
           {switching && <Loader2 className="animate-spin" />}
@@ -296,6 +309,7 @@ export function PollVoteForm({ pollAddress }: { pollAddress: string }) {
   const { writeContractAsync } = useWriteContract();
   return (
     <VoteForm
+      action="vote_poll"
       choices={[
         { value: 0, label: "Yes" },
         { value: 1, label: "No" },
@@ -306,7 +320,7 @@ export function PollVoteForm({ pollAddress }: { pollAddress: string }) {
           chainId: L2_CHAIN.id,
         });
         if (!code || keccak256(code) !== POLL_CODE_HASH) {
-          throw new Error(
+          throw new TxBlocked(
             "This address isn't a Livepeer poll contract, so no vote was sent."
           );
         }

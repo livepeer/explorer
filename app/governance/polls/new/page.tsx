@@ -27,6 +27,7 @@ import { Skeleton } from "@/components/ui/misc";
 import { SafeProposed } from "@/components/wallet/safe-proposed";
 import { bondingManager } from "@/lib/abis/BondingManager";
 import { pollCreator } from "@/lib/abis/PollCreator";
+import { trackTransactionFailed } from "@/lib/analytics";
 import { cn } from "@/lib/cn";
 import { CONTRACTS, L2_CHAIN, txUrl } from "@/lib/config";
 import { formatLPT, fromWei } from "@/lib/format";
@@ -72,7 +73,7 @@ export default function NewPollPage() {
   const bm = useProtocolContract("BondingManager");
   const [selected, setSelected] = useState<string | null>(null);
   const [pinning, setPinning] = useState(false);
-  const tx = useGovernanceTx();
+  const tx = useGovernanceTx("create_poll");
 
   const lips = useQuery({
     queryKey: ["pollable-lips"],
@@ -128,6 +129,8 @@ export default function NewPollPage() {
       hash = json.hash;
     } catch (e) {
       tx.setError(e instanceof Error ? e.message : String(e));
+      // Pinning is part of creating it: the press failed all the same.
+      trackTransactionFailed("create_poll", e);
       return;
     } finally {
       setPinning(false);

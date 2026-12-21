@@ -11,6 +11,7 @@ import { formatLPT, fromWei } from "@/lib/format";
 import { proposalThresholds } from "@/lib/governance/thresholds";
 import { refetchUntil } from "@/lib/hooks/live-read";
 import type { TreasuryProposal } from "@/lib/subgraph/network";
+import { TxBlocked } from "@/lib/tx";
 
 import { toProposalId, useControllerContract } from "./model";
 import { VoteForm } from "./vote-form";
@@ -146,6 +147,7 @@ export function ProposalVoteForm({ proposal }: { proposal: TreasuryProposal }) {
 
   return (
     <VoteForm
+      action="vote_proposal"
       withReason
       choices={[
         { value: 1, label: "For" },
@@ -153,7 +155,8 @@ export function ProposalVoteForm({ proposal }: { proposal: TreasuryProposal }) {
         { value: 2, label: "Abstain" },
       ]}
       send={(support, reason) => {
-        if (!governor) throw new Error("Governor contract not resolved yet");
+        if (!governor)
+          throw new TxBlocked("Governor contract not resolved yet");
         return writeContractAsync({
           address: governor,
           abi: livepeerGovernor,

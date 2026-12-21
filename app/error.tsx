@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 
 import { Page } from "@/components/page";
+import { trackErrorShown } from "@/lib/analytics";
 import { DISCORD_URL } from "@/lib/config";
 
 export default function RouteError({
@@ -14,6 +15,7 @@ export default function RouteError({
 }) {
   useEffect(() => {
     console.error(error);
+    trackErrorShown(window.location.pathname);
   }, [error]);
 
   return (
