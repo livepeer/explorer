@@ -46,6 +46,12 @@ const nextConfig = {
         destination: "/gateways/:account",
         permanent: true,
       },
+      // The delegator list lives on the orchestrator page.
+      {
+        source: "/accounts/:account/delegators",
+        destination: "/orchestrators/:account",
+        permanent: true,
+      },
       {
         source: "/transcoders",
         destination: "/orchestrators",
@@ -58,6 +64,13 @@ const nextConfig = {
       },
       { source: "/transactions", destination: "/activity", permanent: true },
       { source: "/voting", destination: "/governance", permanent: true },
+      // The first matching rule wins, so the create pages come before the
+      // `:poll` and `:proposal` rules that would otherwise catch them.
+      {
+        source: "/voting/create-poll",
+        destination: "/governance/polls/new",
+        permanent: true,
+      },
       {
         source: "/voting/:poll",
         destination: "/governance/polls/:poll",
@@ -70,9 +83,20 @@ const nextConfig = {
       { source: "/migrate/:path+", destination: "/", permanent: true },
       { source: "/treasury", destination: "/governance", permanent: true },
       {
+        source: "/treasury/create-proposal",
+        destination: "/governance/proposals/new",
+        permanent: true,
+      },
+      {
         source: "/treasury/:proposal",
         destination: "/governance/proposals/:proposal",
         permanent: true,
+      },
+      // The previous explorer's release notes moved to livepeer.org.
+      {
+        source: "/whats-new",
+        destination: "https://livepeer.org/changelog",
+        permanent: false,
       },
     ];
   },
