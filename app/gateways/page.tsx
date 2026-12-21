@@ -11,7 +11,6 @@ import {
   WeeklyTrend,
 } from "@/components/gateways/shared";
 import {
-  Card,
   EmptyState,
   ErrorNotice,
   Kpi,
@@ -20,6 +19,11 @@ import {
   PageHeader,
 } from "@/components/page";
 import { Input, Skeleton } from "@/components/ui/misc";
+import {
+  PINNED_RANK_CELL,
+  RankAvatarLink,
+  ScrollTable,
+} from "@/components/ui/scroll-table";
 import { SortHeader } from "@/components/ui/sort-header";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/cn";
@@ -138,6 +142,36 @@ export default function GatewaysPage() {
 
   const header = { sort, dir, onSort };
 
+  const headRow = (
+    <tr className="border-b border-hairline text-ui-caption">
+      <th aria-label="Rank" className={PINNED_RANK_CELL} />
+      <th className="px-3 py-2.5 pl-2.5 font-normal text-muted-foreground md:sticky md:left-0 md:z-10 md:bg-surface md:pl-4">
+        Gateway
+      </th>
+      <SortHeader
+        label="Fees · 90d"
+        k="fees90"
+        {...header}
+        hint="ETH paid to orchestrators over the last 90 days. The line shows it week by week."
+      />
+      <SortHeader label="Fees · 30d" k="fees30" {...header} />
+      <SortHeader
+        label="Deposit"
+        k="deposit"
+        {...header}
+        hint={`Funds that pay for winning tickets. ${RUNWAY_HINT}`}
+      />
+      <SortHeader
+        label="Reserve"
+        k="reserve"
+        {...header}
+        hint="Backs the gateway's tickets if its deposit runs out, so orchestrators still get paid."
+      />
+      <SortHeader label="All-time fees" k="total" {...header} />
+      <SortHeader label="Last paid" k="last" {...header} className="pr-4" />
+    </tr>
+  );
+
   return (
     <Page>
       <PageHeader
@@ -167,145 +201,93 @@ export default function GatewaysPage() {
         <ErrorNotice error={error} onRetry={() => refetch()} />
       ) : (
         <>
-          {/* Phones: condensed cards. */}
-          <Card className="divide-y divide-(--hairline) md:hidden">
-            {isLoading &&
-              Array.from({ length: 6 }).map((_, i) => (
-                <div key={i} className="flex items-center gap-3 p-4">
-                  <Skeleton className="size-7 rounded-full" />
-                  <Skeleton className="h-3.5 w-1/2" />
-                </div>
-              ))}
-            {rows.map(({ g, rank }) => (
-              <div key={g.id} className="flex flex-col gap-3 p-4">
-                <div className="flex items-center justify-between gap-3">
-                  <GatewayName id={g.id} rank={rank} />
-                  <WeeklyTrend days={g.days} />
-                </div>
-                <dl className="grid grid-cols-3 gap-3 pl-9">
-                  {[
-                    ["Fees · 90d", formatETH(g.ninetyDayVolumeETH)],
-                    ["Deposit", formatETH(g.deposit)],
-                    ["Last paid", formatLastDay(g.lastActiveDay)],
-                  ].map(([label, value]) => (
-                    <div key={label} className="flex min-w-0 flex-col gap-0.5">
-                      <dt className="text-ui-caption text-muted-foreground">
-                        {label}
-                      </dt>
-                      <dd className="truncate text-ui-body tabular-nums">
-                        {value}
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
-              </div>
-            ))}
-            {!isLoading && rows.length === 0 && (
-              <EmptyState title="No gateways match" />
-            )}
-          </Card>
-
-          <Card className="hidden overflow-x-auto md:block">
-            <table className="w-full min-w-[900px] text-left text-ui-body">
-              <thead>
-                <tr className="border-b border-hairline text-ui-caption">
-                  <th className="sticky left-0 z-10 bg-surface px-3 py-2.5 pl-4 font-normal text-muted-foreground">
-                    Gateway
-                  </th>
-                  <SortHeader
-                    label="Fees · 90d"
-                    k="fees90"
-                    {...header}
-                    hint="ETH paid to orchestrators over the last 90 days. The line shows it week by week."
-                  />
-                  <SortHeader label="Fees · 30d" k="fees30" {...header} />
-                  <SortHeader
-                    label="Deposit"
-                    k="deposit"
-                    {...header}
-                    hint={`Funds that pay for winning tickets. ${RUNWAY_HINT}`}
-                  />
-                  <SortHeader
-                    label="Reserve"
-                    k="reserve"
-                    {...header}
-                    hint="Backs the gateway's tickets if its deposit runs out, so orchestrators still get paid."
-                  />
-                  <SortHeader label="All-time fees" k="total" {...header} />
-                  <SortHeader
-                    label="Last paid"
-                    k="last"
-                    {...header}
-                    className="pr-4"
-                  />
-                </tr>
-              </thead>
-              <tbody>
-                {isLoading &&
-                  Array.from({ length: 10 }).map((_, i) => (
-                    <tr
-                      key={i}
-                      className="h-14 border-b border-hairline last:border-0"
-                    >
-                      <td className="px-4 py-2" colSpan={7}>
-                        <div className="flex items-center gap-3">
-                          <Skeleton className="size-7 rounded-full" />
-                          <Skeleton className="h-3.5 w-40" />
-                          <Skeleton className="ml-auto h-3.5 w-1/2" />
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                {rows.map(({ g, rank }) => {
-                  const idle = g.ninetyDayVolumeETH <= 0;
-                  return (
-                    <tr
-                      key={g.id}
-                      className="h-14 group border-b border-hairline transition-colors last:border-0 hover:bg-hover/60"
-                    >
-                      <td className="sticky left-0 z-10 bg-surface px-3 py-2 pl-1 group-hover:bg-[color-mix(in_oklch,var(--surface),var(--foreground)_2.5%)]">
-                        <GatewayName id={g.id} rank={rank} copy />
-                      </td>
-                      <td className="px-3 py-2 text-right">
-                        <div className="flex items-center justify-end gap-3">
-                          {!idle && <WeeklyTrend days={g.days} />}
-                          <span className="text-ui-body whitespace-nowrap tabular-nums">
-                            {idle ? "—" : formatETH(g.ninetyDayVolumeETH)}
+          {/* One table at every size. A phone gets every column and
+              scrolls sideways under a pinned rank and avatar. */}
+          <ScrollTable
+            tableClassName="w-full text-left text-ui-body md:min-w-[900px]"
+            head={headRow}
+            after={
+              !isLoading &&
+              rows.length === 0 && (
+                <EmptyState
+                  title="No gateways match"
+                  description="Try a different address."
+                />
+              )
+            }
+          >
+            <tbody>
+              {isLoading &&
+                Array.from({ length: 10 }).map((_, i) => (
+                  <tr
+                    key={i}
+                    className="h-14 border-b border-hairline last:border-0"
+                  >
+                    <td className="px-4 py-2" colSpan={8}>
+                      <div className="flex items-center gap-3">
+                        <Skeleton className="size-7 rounded-full" />
+                        <Skeleton className="h-3.5 w-40" />
+                        <Skeleton className="ml-auto h-3.5 w-1/2" />
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              {rows.map(({ g, rank }) => {
+                const idle = g.ninetyDayVolumeETH <= 0;
+                return (
+                  <tr
+                    key={g.id}
+                    className="h-14 group border-b border-hairline transition-colors last:border-0 hover:bg-hover/60"
+                  >
+                    <td className={cn(PINNED_RANK_CELL, "py-2 pr-2 pl-1")}>
+                      <RankAvatarLink
+                        address={g.id}
+                        href={`/gateways/${g.id}`}
+                        rank={rank}
+                      />
+                    </td>
+                    <td className="px-3 py-2 pl-2.5 md:sticky md:left-0 md:z-10 md:bg-surface md:pl-1 md:group-hover:bg-[color-mix(in_oklch,var(--surface),var(--foreground)_2.5%)]">
+                      <GatewayName id={g.id} rank={rank} copy split />
+                    </td>
+                    <td className="px-3 py-2 text-right">
+                      <div className="flex items-center justify-end gap-3">
+                        {/* Not on a phone, where it pushed the figure itself off
+                              the screen. The gateway's page charts it. */}
+                        {!idle && (
+                          <span className="max-md:hidden">
+                            <WeeklyTrend days={g.days} />
                           </span>
-                        </div>
-                      </td>
-                      <td className="px-3 py-2 text-right text-ui-body whitespace-nowrap text-muted-foreground tabular-nums">
-                        {g.thirtyDayVolumeETH > 0
-                          ? formatETH(g.thirtyDayVolumeETH)
-                          : "—"}
-                      </td>
-                      <td className="px-3 py-2 text-right">
-                        <div className="text-ui-body whitespace-nowrap tabular-nums">
-                          {formatETH(g.deposit)}
-                        </div>
-                        <Runway g={g} />
-                      </td>
-                      <td className="px-3 py-2 text-right text-ui-body whitespace-nowrap tabular-nums">
-                        {formatETH(g.reserve)}
-                      </td>
-                      <td className="px-3 py-2 text-right text-ui-body whitespace-nowrap text-muted-foreground tabular-nums">
-                        {formatETH(g.totalVolumeETH)}
-                      </td>
-                      <td className="px-3 py-2 pr-4 text-right text-[13px] whitespace-nowrap text-muted-foreground">
-                        {formatLastDay(g.lastActiveDay)}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-            {!isLoading && rows.length === 0 && (
-              <EmptyState
-                title="No gateways match"
-                description="Try a different address."
-              />
-            )}
-          </Card>
+                        )}
+                        <span className="text-ui-body whitespace-nowrap tabular-nums">
+                          {idle ? "—" : formatETH(g.ninetyDayVolumeETH)}
+                        </span>
+                      </div>
+                    </td>
+                    <td className="px-3 py-2 text-right text-ui-body whitespace-nowrap text-muted-foreground tabular-nums">
+                      {g.thirtyDayVolumeETH > 0
+                        ? formatETH(g.thirtyDayVolumeETH)
+                        : "—"}
+                    </td>
+                    <td className="px-3 py-2 text-right">
+                      <div className="text-ui-body whitespace-nowrap tabular-nums">
+                        {formatETH(g.deposit)}
+                      </div>
+                      <Runway g={g} />
+                    </td>
+                    <td className="px-3 py-2 text-right text-ui-body whitespace-nowrap tabular-nums">
+                      {formatETH(g.reserve)}
+                    </td>
+                    <td className="px-3 py-2 text-right text-ui-body whitespace-nowrap text-muted-foreground tabular-nums">
+                      {formatETH(g.totalVolumeETH)}
+                    </td>
+                    <td className="px-3 py-2 pr-4 text-right text-[13px] whitespace-nowrap text-muted-foreground">
+                      {formatLastDay(g.lastActiveDay)}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </ScrollTable>
         </>
       )}
     </Page>

@@ -565,3 +565,34 @@ textarea {
     box-shadow: none;
   }
 }
+
+/* ScrollTable's pinned header follows its rows' sideways scroll. Driven by
+   the scroll position itself rather than a scroll event, so the two move in
+   the same frame. The header's pinned cells are moved back by as much. */
+@supports (timeline-scope: --x) {
+  .scroll-table {
+    timeline-scope: --scroll-table;
+  }
+  .scroll-table-scroller {
+    scroll-timeline: --scroll-table x;
+  }
+  .scroll-table-copy table,
+  .scroll-table-copy th.sticky {
+    animation: scroll-table-follow linear both;
+    animation-timeline: --scroll-table;
+  }
+  .scroll-table-copy table {
+    --scroll-table-shift: calc(-1 * var(--scroll-range));
+  }
+  .scroll-table-copy th.sticky {
+    --scroll-table-shift: var(--scroll-range);
+  }
+}
+@keyframes scroll-table-follow {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(var(--scroll-table-shift));
+  }
+}

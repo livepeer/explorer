@@ -4,6 +4,7 @@ import Link from "next/link";
 
 import { Sparkline } from "@/components/charts/time-series";
 import { Avatar, CopyButton, useIdentity } from "@/components/identity";
+import { cn } from "@/lib/cn";
 import { formatDate, shortAddress } from "@/lib/format";
 import { dailyFees, type GatewayDay } from "@/lib/subgraph/gateways";
 
@@ -42,24 +43,44 @@ export function GatewayName({
   id,
   rank,
   copy = false,
+  split = false,
 }: {
   id: string;
   rank?: number;
   /** A copy button for the address, revealed on hover. */
   copy?: boolean;
+  /**
+   * In a table whose rank and avatar are in a pinned cell of their own on a
+   * phone: there this is the name alone, held narrow, without the copy
+   * button, which touch always shows.
+   */
+  split?: boolean;
 }) {
   const { name, avatar } = useIdentity(id);
   const link = (
     <Link
       href={`/gateways/${id}`}
-      className="flex min-w-0 flex-1 items-center gap-3 outline-none"
+      className={cn(
+        "flex min-w-0 flex-1 items-center gap-3 outline-none",
+        split && "max-md:max-w-[6.5rem]"
+      )}
     >
       {rank != null && (
-        <span className="w-6 shrink-0 text-right text-ui-caption text-subtle-foreground tabular-nums">
+        <span
+          className={cn(
+            "w-6 shrink-0 text-right text-ui-caption text-subtle-foreground tabular-nums",
+            split && "max-md:hidden"
+          )}
+        >
           {rank}
         </span>
       )}
-      <Avatar address={id} src={avatar} size={28} />
+      <Avatar
+        address={id}
+        src={avatar}
+        size={28}
+        className={cn(split && "max-md:hidden")}
+      />
       <span className="flex min-w-0 flex-col">
         <span className="truncate text-ui-body text-foreground group-hover:underline group-hover:decoration-foreground/30 group-hover:underline-offset-4">
           {name ?? (
@@ -78,7 +99,9 @@ export function GatewayName({
   return (
     <span className="group/copy flex min-w-0 items-center gap-1">
       {link}
-      <CopyButton value={id} reveal />
+      <span className={cn("contents", split && "max-md:hidden")}>
+        <CopyButton value={id} reveal />
+      </span>
     </span>
   );
 }

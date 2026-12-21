@@ -4,10 +4,11 @@ import { Search } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { Identity, useEnsNames } from "@/components/identity";
-import { Card, EmptyState } from "@/components/page";
+import { EmptyState } from "@/components/page";
 import { Badge } from "@/components/ui/badge";
 import { Exact } from "@/components/ui/exact";
 import { Input } from "@/components/ui/misc";
+import { ScrollTable } from "@/components/ui/scroll-table";
 import { ShowAll } from "@/components/ui/show-all";
 import { SortHeader } from "@/components/ui/sort-header";
 import { exactLPT, formatLPT } from "@/lib/format";
@@ -75,82 +76,84 @@ export function OrchestratorDelegators({
           />
         </div>
       )}
-      <Card className="overflow-x-auto">
-        <table className="w-full min-w-[520px] text-left">
-          <thead>
-            <tr className="border-b border-hairline text-ui-caption text-muted-foreground">
-              <th className="px-4 py-2.5 font-normal">Delegator</th>
-              <SortHeader
-                label="Stake"
-                k="stake"
-                sort={sort}
-                dir={dir}
-                onSort={onSort}
-                className="px-4"
+      <ScrollTable
+        tableClassName="w-full min-w-[520px] text-left"
+        head={
+          <tr className="border-b border-hairline text-ui-caption text-muted-foreground">
+            <th className="px-4 py-2.5 font-normal">Delegator</th>
+            <SortHeader
+              label="Stake"
+              k="stake"
+              sort={sort}
+              dir={dir}
+              onSort={onSort}
+              className="px-4"
+            />
+            <th className="px-4 py-2.5 text-right font-normal">Share</th>
+            <SortHeader
+              label="Since round"
+              k="since"
+              sort={sort}
+              dir={dir}
+              onSort={onSort}
+              className="px-4"
+            />
+          </tr>
+        }
+        after={
+          <>
+            {q && rows.length === 0 && (
+              <EmptyState
+                title="No matches"
+                description={`No delegator matches “${query.trim()}”.`}
               />
-              <th className="px-4 py-2.5 text-right font-normal">Share</th>
-              <SortHeader
-                label="Since round"
-                k="since"
-                sort={sort}
-                dir={dir}
-                onSort={onSort}
-                className="px-4"
+            )}
+            {!q && (
+              <ShowAll
+                shown={visible.length}
+                total={rows.length}
+                onMore={() => setShowAll(true)}
               />
+            )}
+          </>
+        }
+      >
+        <tbody>
+          {visible.map((d) => (
+            <tr
+              key={d.id}
+              className="border-b border-hairline last:border-0 hover:bg-hover/60"
+            >
+              <td className="px-4 py-2.5">
+                <span className="flex items-center gap-2">
+                  <Identity
+                    address={d.id}
+                    size={22}
+                    label={d.id === orchestrator ? "Self-stake" : undefined}
+                    copy
+                    badge={
+                      inPortfolio(d.id) && <Badge tone="outline">You</Badge>
+                    }
+                  />
+                </span>
+              </td>
+              <td className="px-4 py-2.5 text-right text-ui-body whitespace-nowrap tabular-nums">
+                <Exact value={exactLPT(d.bondedWei, formatLPT(d.bondedAmount))}>
+                  {formatLPT(d.bondedAmount)}
+                </Exact>
+              </td>
+              <td className="px-4 py-2.5 text-right text-ui-body text-muted-foreground tabular-nums">
+                {totalStake > 0
+                  ? `${((d.bondedAmount / totalStake) * 100).toFixed(2)}%`
+                  : "—"}
+              </td>
+              <td className="px-4 py-2.5 text-right text-ui-body text-muted-foreground tabular-nums">
+                {d.startRound.toLocaleString()}
+              </td>
             </tr>
-          </thead>
-          <tbody>
-            {visible.map((d) => (
-              <tr
-                key={d.id}
-                className="border-b border-hairline last:border-0 hover:bg-hover/60"
-              >
-                <td className="px-4 py-2.5">
-                  <span className="flex items-center gap-2">
-                    <Identity
-                      address={d.id}
-                      size={22}
-                      label={d.id === orchestrator ? "Self-stake" : undefined}
-                      copy
-                      badge={
-                        inPortfolio(d.id) && <Badge tone="outline">You</Badge>
-                      }
-                    />
-                  </span>
-                </td>
-                <td className="px-4 py-2.5 text-right text-ui-body tabular-nums">
-                  <Exact
-                    value={exactLPT(d.bondedWei, formatLPT(d.bondedAmount))}
-                  >
-                    {formatLPT(d.bondedAmount)}
-                  </Exact>
-                </td>
-                <td className="px-4 py-2.5 text-right text-ui-body text-muted-foreground tabular-nums">
-                  {totalStake > 0
-                    ? `${((d.bondedAmount / totalStake) * 100).toFixed(2)}%`
-                    : "—"}
-                </td>
-                <td className="px-4 py-2.5 text-right text-ui-body text-muted-foreground tabular-nums">
-                  {d.startRound.toLocaleString()}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {q && rows.length === 0 && (
-          <EmptyState
-            title="No matches"
-            description={`No delegator matches “${query.trim()}”.`}
-          />
-        )}
-        {!q && (
-          <ShowAll
-            shown={visible.length}
-            total={rows.length}
-            onMore={() => setShowAll(true)}
-          />
-        )}
-      </Card>
+          ))}
+        </tbody>
+      </ScrollTable>
     </div>
   );
 }
