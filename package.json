@@ -57,7 +57,7 @@
     "copy-to-clipboard": "^3.3.3",
     "dayjs": "^1.11.23",
     "dotenv": "^18.0.10",
-    "ethereumjs-util": "6.0.0",
+    "ethereumjs-util": "7.1.5",
     "ethers": "^5.8.0",
     "front-matter": "^4.0.2",
     "fuse.js": "^7.5.0",
