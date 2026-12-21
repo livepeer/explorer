@@ -109,13 +109,14 @@ export function ScrollTable({
       className="scroll-table group/scroll-table relative"
       style={{ "--scroll-range": `${scrollRange}px` } as React.CSSProperties}
     >
+      {/* As tall as the card, so the copy stops at its bottom edge. */}
       <div
         aria-hidden="true"
-        className="sticky top-14 z-20 h-0 group-has-[thead[data-real-head]:focus-within]/scroll-table:hidden md:hidden"
+        className="pointer-events-none absolute inset-0 z-20 group-has-[thead[data-real-head]:focus-within]/scroll-table:hidden md:hidden"
       >
         <div
           ref={pinnedHead}
-          className="scroll-table-copy overflow-hidden rounded-t-md border border-b-0 border-hairline bg-surface"
+          className="scroll-table-copy pointer-events-auto sticky top-14 overflow-hidden rounded-t-md border border-b-0 border-hairline bg-surface"
         >
           <table
             className={cn(tableClassName, "table-fixed")}

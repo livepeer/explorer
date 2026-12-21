@@ -650,7 +650,16 @@ function OrchestratorTable() {
                             open({ kind: "delegate", to: o.id, account })
                           }
                         >
-                          {moving ? "Switch here" : "Delegate"}
+                          {moving ? (
+                            <>
+                              {/* Short on a phone, where the pinned column
+                                  would otherwise cover the APR. */}
+                              <span className="md:hidden">Switch</span>
+                              <span className="max-md:hidden">Switch here</span>
+                            </>
+                          ) : (
+                            "Delegate"
+                          )}
                         </Button>
                       </td>
                     </tr>
