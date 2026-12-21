@@ -116,8 +116,8 @@ importers:
         specifier: ^3.3.1
         version: 3.3.1(prop-types@15.8.1)(react@19.3.1)
       react-hook-form:
-        specifier: ^3.29.4
-        version: 3.29.4(react@19.3.1)
+        specifier: ^6.15.8
+        version: 6.15.8(react@19.3.1)
       react-icons:
         specifier: ^4.12.0
         version: 4.12.0(react@19.3.1)
@@ -8639,10 +8639,10 @@ packages:
       prop-types: ^15.6.0
       react: ^15.6.2 || ^16.0 || ^17 || ^18
 
-  react-hook-form@3.29.4:
-    resolution: {integrity: sha512-NsqXUIHPmiXcb11gY5e4kiJSc0WONXRo28JLuXBL0dJr1vk60W5IwnzBDeT0mb+V3MIjPrV0lFPKo57VnSZAPw==}
+  react-hook-form@6.15.8:
+    resolution: {integrity: sha512-prq82ofMbnRyj5wqDe8hsTRcdR25jQ+B8KtCS7BLCzjFHAwNuCjRwzPuP4eYLsEBjEIeYd6try+pdLdw0kPkpg==}
     peerDependencies:
-      react: ^16.8.0
+      react: ^16.8.0 || ^17
 
   react-icons@4.12.0:
     resolution: {integrity: sha512-IBaDuHiShdZqmfc/TwHu6+d6k2ltNCf3AszxNmjJc1KUfXdEeRJOKyNvLmAHaarhzGmTSVygNdyu8/opXv2gaw==}
@@ -21611,7 +21611,7 @@ snapshots:
       prop-types: 15.8.1
       react: 19.3.1
 
-  react-hook-form@3.29.4(react@19.3.1):
+  react-hook-form@6.15.8(react@19.3.1):
     dependencies:
       react: 19.3.1
 
