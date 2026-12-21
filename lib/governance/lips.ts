@@ -1,5 +1,6 @@
 import { SUBGRAPH_URL } from "@/lib/config";
-import { isCid, readCapped } from "@/lib/server/memo";
+import { readIpfs } from "@/lib/ipfs";
+import { isCid, readCapped, ResponseTooLargeError } from "@/lib/server/memo";
 
 import { parseDocument } from "./document";
 
@@ -86,16 +87,18 @@ async function polledLips(): Promise<Set<string>> {
     // list. A document that can't be fetched still throws: it might be a
     // LIP, and guessing would risk a duplicate poll.
     if (!isCid(hash)) return null;
-    const doc = await fetch(`https://ipfs.livepeer.com/ipfs/${hash}`, {
-      next: { revalidate: 86_400 },
-      signal: AbortSignal.timeout(8_000),
+    const doc = await readIpfs(hash, async (url, signal) => {
+      const res = await fetch(url, { signal, next: { revalidate: 86_400 } });
+      if (!res.ok) throw new Error(`IPFS returned ${res.status} for ${hash}`);
+      return readCapped(res, MAX_DOCUMENT).catch((e: unknown) => {
+        if (e instanceof ResponseTooLargeError) return null;
+        throw e;
+      });
     });
-    if (!doc.ok) throw new Error(`IPFS returned ${doc.status} for ${hash}`);
+    if (doc === null) return null;
     let text: unknown;
     try {
-      ({ text } = JSON.parse(await readCapped(doc, MAX_DOCUMENT)) as {
-        text?: unknown;
-      });
+      ({ text } = JSON.parse(doc) as { text?: unknown });
     } catch {
       return null;
     }

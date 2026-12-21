@@ -11,6 +11,7 @@ import {
   shortAddress,
 } from "@/lib/format";
 import { parseDocument } from "@/lib/governance/document";
+import { readIpfs } from "@/lib/ipfs";
 import { isCid, memoize, readCapped } from "@/lib/server/memo";
 import { fetchGateway } from "@/lib/subgraph/gateways";
 import {
@@ -215,14 +216,13 @@ const MAX_POLL_DOCUMENT = 256 * 1024;
 async function pollDocument(hash: string) {
   if (!isCid(hash)) return null;
   try {
-    const res = await fetch(`https://ipfs.livepeer.com/ipfs/${hash}`, {
-      signal: AbortSignal.timeout(5_000),
-      next: { revalidate: 86_400 },
+    const json = await readIpfs(hash, async (url, signal) => {
+      const res = await fetch(url, { signal, next: { revalidate: 86_400 } });
+      if (!res.ok) throw new Error(`IPFS returned ${res.status}`);
+      return JSON.parse(await readCapped(res, MAX_POLL_DOCUMENT)) as {
+        text?: unknown;
+      };
     });
-    if (!res.ok) return null;
-    const json = JSON.parse(await readCapped(res, MAX_POLL_DOCUMENT)) as {
-      text?: unknown;
-    };
     if (typeof json.text !== "string") return null;
     const attributes = parseDocument(json.text).attributes;
     if (attributes.title) attributes.title = attributes.title.slice(0, 200);
