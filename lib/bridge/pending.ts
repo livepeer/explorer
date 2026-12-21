@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
 import { useNow } from "@/components/shell/round-clock";
+import { trackDepositSettled } from "@/lib/analytics";
 
 import { inBatches } from "./batch";
 import {
@@ -18,6 +19,7 @@ import {
   landedSince,
   mergeDeposits,
 } from "./progress";
+import { takeSettledDeposits } from "./settled";
 import type { TrackedDeposit } from "./types";
 
 /* ── Arrivals, announced once however many views watch them ────────── */
@@ -142,6 +144,15 @@ export function usePendingDeposits(addresses: string[]) {
     const done = local.filter((d) => seen.has(d.l1Tx.toLowerCase()));
     if (done.length) removePendingDeposits(done.map((d) => d.l1Tx));
   }, [tracked, local]);
+
+  // How the ones sent from this browser ended, each counted once.
+  useEffect(() => {
+    if (!tracked) return;
+    const nowSec = Math.floor(Date.now() / 1000);
+    for (const { status, wait } of takeSettledDeposits(tracked, nowSec)) {
+      trackDepositSettled(status, wait);
+    }
+  }, [tracked]);
 
   // One arrived while we watched: Ethereum and Arbitrum balances changed.
   // Sent from here counts as watched from the start, even if the chain

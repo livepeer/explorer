@@ -31,6 +31,13 @@ export function memoize<T>(
   };
 }
 
+/** A body longer than its reader accepts, as opposed to one that failed. */
+export class ResponseTooLargeError extends Error {
+  constructor() {
+    super("Response too large");
+  }
+}
+
 /**
  * Read a response body as text, refusing more than `maxBytes`: a declared
  * length over it, or a stream that runs past it. For documents fetched by an
@@ -40,9 +47,17 @@ export async function readCapped(
   res: Response,
   maxBytes: number
 ): Promise<string> {
+  return new TextDecoder().decode(await readCappedBytes(res, maxBytes));
+}
+
+/** {@link readCapped}, as bytes: for images and other binary bodies. */
+export async function readCappedBytes(
+  res: Response,
+  maxBytes: number
+): Promise<Uint8Array<ArrayBuffer>> {
   const declared = Number(res.headers.get("content-length"));
-  if (declared > maxBytes) throw new Error("Response too large");
-  if (!res.body) return "";
+  if (declared > maxBytes) throw new ResponseTooLargeError();
+  if (!res.body) return new Uint8Array(0);
   const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -52,7 +67,7 @@ export async function readCapped(
     size += value.byteLength;
     if (size > maxBytes) {
       await reader.cancel();
-      throw new Error("Response too large");
+      throw new ResponseTooLargeError();
     }
     chunks.push(value);
   }
@@ -62,7 +77,7 @@ export async function readCapped(
     all.set(c, at);
     at += c.byteLength;
   }
-  return new TextDecoder().decode(all);
+  return all;
 }
 
 /** An IPFS content identifier: CIDv0 (Qm…) or a base32 CIDv1 (b…). */
