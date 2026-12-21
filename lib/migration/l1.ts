@@ -8,6 +8,7 @@ import {
 } from "viem";
 
 import { L1_CHAIN, L2_MIGRATOR } from "@/lib/config";
+import { TxBlocked } from "@/lib/tx";
 
 /*
  * What an address can still move from Ethereum to Arbitrum through
@@ -515,7 +516,7 @@ const submissionBaseFee = (baseFee: bigint) => {
 };
 
 /** Arbitrum would refuse this migration: nothing is sent. */
-export class MigrationRejected extends Error {
+export class MigrationRejected extends TxBlocked {
   constructor() {
     super(
       "Arbitrum would reject this migration right now, so nothing was sent. It may already be on its way: check again in a few minutes."

@@ -7,6 +7,7 @@ import { useNow } from "@/components/shell/round-clock";
 import { L1_CHAIN } from "@/lib/config";
 import { formatDate, formatDuration } from "@/lib/format";
 import { useProtocol } from "@/lib/hooks/queries";
+import { readIpfs } from "@/lib/ipfs";
 import { useProtocolContract } from "@/lib/staking/contracts";
 import type { Poll, Protocol, TreasuryProposal } from "@/lib/subgraph/network";
 
@@ -154,42 +155,26 @@ export type PollDocument = {
   commitHash: string | null;
 };
 
-const IPFS_GATEWAYS = [
-  "https://ipfs.livepeer.com/ipfs/",
-  "https://ipfs.io/ipfs/",
-];
-
-export async function fetchPollDocument(hash: string): Promise<PollDocument> {
-  let lastError: unknown = null;
-  for (const gateway of IPFS_GATEWAYS) {
-    try {
-      const res = await fetch(gateway + hash, {
-        signal: AbortSignal.timeout(10_000),
-      });
-      if (!res.ok) throw new Error(`IPFS gateway returned ${res.status}`);
-      const json = (await res.json()) as {
-        text?: unknown;
-        gitCommitHash?: unknown;
-      };
-      if (typeof json.text !== "string")
-        throw new Error("Unexpected IPFS document");
-      const { attributes, body } = parseDocument(json.text);
-      return {
-        lip: attributes.lip || null,
-        title: attributes.title || null,
-        created: attributes.created || null,
-        body,
-        commitHash:
-          typeof json.gitCommitHash === "string" ? json.gitCommitHash : null,
-      };
-    } catch (e) {
-      lastError = e;
-    }
-  }
-  throw lastError instanceof Error
-    ? lastError
-    : new Error("Couldn't load proposal from IPFS");
-}
+export const fetchPollDocument = (hash: string): Promise<PollDocument> =>
+  readIpfs(hash, async (url, signal) => {
+    const res = await fetch(url, { signal });
+    if (!res.ok) throw new Error(`IPFS gateway returned ${res.status}`);
+    const json = (await res.json()) as {
+      text?: unknown;
+      gitCommitHash?: unknown;
+    };
+    if (typeof json.text !== "string")
+      throw new Error("Unexpected IPFS document");
+    const { attributes, body } = parseDocument(json.text);
+    return {
+      lip: attributes.lip || null,
+      title: attributes.title || null,
+      created: attributes.created || null,
+      body,
+      commitHash:
+        typeof json.gitCommitHash === "string" ? json.gitCommitHash : null,
+    };
+  });
 
 /** The LIP text a poll points at, pinned to IPFS by the poll's creator. */
 export function usePollDocument(hash: string | undefined) {

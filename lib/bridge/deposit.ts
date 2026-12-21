@@ -17,6 +17,7 @@ import {
   L2_LPT_GATEWAY,
   NODE_INTERFACE,
 } from "./config";
+import { FeesTooHigh } from "./guards";
 import { localList } from "./local-list";
 
 /**
@@ -124,7 +125,7 @@ export async function priceDeposit(
   });
   const params = withHeadroom({ gas, l2GasPrice, submissionFee });
   if (params.value > MAX_DEPOSIT_VALUE) {
-    throw new Error(
+    throw new FeesTooHigh(
       "Arbitrum's fees look unusually high right now. Try again in a bit."
     );
   }

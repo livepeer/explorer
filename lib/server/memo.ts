@@ -31,6 +31,13 @@ export function memoize<T>(
   };
 }
 
+/** A body longer than its reader accepts, as opposed to one that failed. */
+export class ResponseTooLargeError extends Error {
+  constructor() {
+    super("Response too large");
+  }
+}
+
 /**
  * Read a response body as text, refusing more than `maxBytes`: a declared
  * length over it, or a stream that runs past it. For documents fetched by an
@@ -49,7 +56,7 @@ export async function readCappedBytes(
   maxBytes: number
 ): Promise<Uint8Array<ArrayBuffer>> {
   const declared = Number(res.headers.get("content-length"));
-  if (declared > maxBytes) throw new Error("Response too large");
+  if (declared > maxBytes) throw new ResponseTooLargeError();
   if (!res.body) return new Uint8Array(0);
   const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -60,7 +67,7 @@ export async function readCappedBytes(
     size += value.byteLength;
     if (size > maxBytes) {
       await reader.cancel();
-      throw new Error("Response too large");
+      throw new ResponseTooLargeError();
     }
     chunks.push(value);
   }
