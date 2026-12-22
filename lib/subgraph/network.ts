@@ -1830,3 +1830,52 @@ export async function fetchRewardTimes(
     );
   return out;
 }
+
+/**
+ * Who holds a place in the active set from the next round, and their stake.
+ * Places change hands during a round but take effect at the next, so this
+ * isn't quite the list of orchestrators active now.
+ */
+export async function fetchNextActiveSet(
+  currentRound: number
+): Promise<{ id: string; stake: number }[]> {
+  const { transcoders } = await querySubgraph<{
+    transcoders: { id: string; totalStake: string }[];
+  }>(
+    /* GraphQL */ `
+      query NextActiveSet($round: BigInt!) {
+        transcoders(
+          where: { activationRound_lte: $round, deactivationRound_gt: $round }
+          first: 200
+          orderBy: totalStake
+          orderDirection: desc
+        ) {
+          id
+          totalStake
+        }
+      }
+    `,
+    { round: String(currentRound + 1) }
+  );
+  return transcoders.map((t) => ({ id: t.id, stake: Number(t.totalStake) }));
+}
+
+/**
+ * Whether an orchestrator has ever set its rates. The contract can't say:
+ * rates of zero look the same as none.
+ */
+export async function fetchHasSetRates(id: string): Promise<boolean> {
+  const { transcoderUpdateEvents } = await querySubgraph<{
+    transcoderUpdateEvents: { id: string }[];
+  }>(
+    /* GraphQL */ `
+      query HasSetRates($id: String!) {
+        transcoderUpdateEvents(where: { delegate: $id }, first: 1) {
+          id
+        }
+      }
+    `,
+    { id: id.toLowerCase() }
+  );
+  return transcoderUpdateEvents.length > 0;
+}

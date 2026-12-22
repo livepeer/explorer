@@ -40,7 +40,24 @@ describe("safeInsights", () => {
     ).toMatch(/^Delegate 1\S* LPT to 0xb291\S+ is waiting in /);
   });
 
+  it("calls a batch a setup only when it's nothing more", () => {
+    const setup: SafeProposal["actions"] = [
+      { kind: "delegate", to: SAFE, amount: LPT },
+      { kind: "setRates", rewardCut: 100_000, feeShare: 500_000 },
+    ];
+    expect(title(setup)).toMatch(
+      /^Set up as an orchestrator \(staking 1\S* LPT from the wallet and any existing stake, 10% reward cut, 50% fee share\) is waiting in /
+    );
+    expect(
+      title([...setup, { kind: "undelegate", amount: LPT }])
+    ).not.toContain("Set up");
+  });
+
   it("says when it's existing stake that moves", () => {
+    // As the first of a setup signed one step at a time, too.
+    expect(title([{ kind: "delegate", to: SAFE, amount: 0n }])).toMatch(
+      /^Move all existing stake to 0x1111\S+ is waiting in /
+    );
     expect(title([{ kind: "delegate", to: ORCH, amount: 0n }])).toMatch(
       /^Move all existing stake to 0xb291\S+ is waiting in /
     );

@@ -30,7 +30,9 @@ import {
   fetchGatewayEvents,
   fetchGovernance,
   fetchGovernanceHistory,
+  fetchHasSetRates,
   fetchMintedSince,
+  fetchNextActiveSet,
   fetchOrchestrator,
   fetchOrchestrators,
   fetchOrchestratorUpdates,
@@ -114,6 +116,45 @@ export function useOrchestrators() {
     queryFn: () => fetchOrchestrators(protocol!),
     enabled: Boolean(protocol),
     staleTime: 5 * MINUTE,
+  });
+}
+
+/** The active set as it stands for the next round; see the query. */
+export function useNextActiveSet() {
+  const { data: protocol } = useProtocol();
+  const round = protocol?.currentRound;
+  return useQuery({
+    // Under "orchestrators", so it's read again whenever they are.
+    queryKey: ["orchestrators", "next", round],
+    queryFn: () => fetchNextActiveSet(round!),
+    enabled: round != null,
+    staleTime: MINUTE,
+    // The stake it takes moves as others delegate.
+    refetchInterval: MINUTE,
+  });
+}
+
+export const hasSetRatesKey = (id: string | undefined) => [
+  "orchestrators",
+  "has-set-rates",
+  id?.toLowerCase(),
+];
+
+/** Whether `id` has ever set its rates, zeros included. */
+export function useHasSetRates(id: string | undefined, enabled = true) {
+  const queryClient = useQueryClient();
+  const queryKey = hasSetRatesKey(id);
+  return useQuery({
+    queryKey,
+    // Once true it stays true, even while the subgraph is behind a change
+    // that was just confirmed.
+    // Checked after reading: it can be confirmed meanwhile.
+    queryFn: async () => {
+      const set = await fetchHasSetRates(id!);
+      return set || queryClient.getQueryData(queryKey) === true;
+    },
+    enabled: Boolean(id) && enabled,
+    staleTime: MINUTE,
   });
 }
 

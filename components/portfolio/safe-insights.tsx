@@ -12,6 +12,7 @@ import { formatETH, formatLPT, fromWei, shortAddress } from "@/lib/format";
 import { useGovernance } from "@/lib/hooks/queries";
 import type { PortfolioAccount } from "@/lib/hooks/watchlist";
 import { formatRate } from "@/lib/orchestrators/manage";
+import { queuedSetup, setupTerms } from "@/lib/orchestrators/setup";
 import { namedActions, type ProposalAction } from "@/lib/safe/proposals";
 import { type SafeProposal, safeTxUrl } from "@/lib/safe/queue";
 
@@ -131,7 +132,11 @@ function phrase(main: ProposalAction): React.ReactNode {
 }
 
 /** Everything the proposal does, so nothing in a batch goes unsaid. */
-function summary(actions: ProposalAction[]): React.ReactNode {
+function summary(actions: ProposalAction[], safe: string): React.ReactNode {
+  const setup = queuedSetup(actions, safe);
+  if (setup?.rates) {
+    return <>Set up as an orchestrator ({setupTerms(setup, shortAddress)})</>;
+  }
   return namedActions(actions).map((a, i) => (
     <Fragment key={i}>
       {i > 0 && " + "}
@@ -165,9 +170,12 @@ export function safeInsights(
         external: true,
         title: (
           <>
-            {summary(p.actions)}{" "}
-            {namedActions(p.actions).length > 1 ? "are" : "is"} waiting in{" "}
-            <WalletName address={p.safe} label={label} />
+            {summary(p.actions, p.safe)}{" "}
+            {namedActions(p.actions).length > 1 &&
+            !queuedSetup(p.actions, p.safe)?.rates
+              ? "are"
+              : "is"}{" "}
+            waiting in <WalletName address={p.safe} label={label} />
           </>
         ),
         detail: ready
