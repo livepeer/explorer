@@ -4,7 +4,9 @@ import { ArrowRightLeft, ArrowUp, Info, Search, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Fragment, Suspense, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { isAddress } from "viem";
+import { useAccount, useReadContracts } from "wagmi";
 
 import {
   Avatar,
@@ -14,6 +16,7 @@ import {
 } from "@/components/identity";
 import { CompromisedBadge } from "@/components/orchestrators/compromised";
 import { EmptyState, ErrorNotice, Page, PageHeader } from "@/components/page";
+import { PAGE_ACTIONS_SLOT, useSlot } from "@/components/page-header";
 import { useStaking } from "@/components/staking/staking";
 import { Button } from "@/components/ui/button";
 import { Input, Segmented, Skeleton } from "@/components/ui/misc";
@@ -24,8 +27,10 @@ import {
 } from "@/components/ui/scroll-table";
 import { SortHeader } from "@/components/ui/sort-header";
 import { Tooltip } from "@/components/ui/tooltip";
+import { bondingManager } from "@/lib/abis/BondingManager";
 import { trackEvent } from "@/lib/analytics";
 import { cn } from "@/lib/cn";
+import { L2_CHAIN, PROTOCOL_CONTRACTS } from "@/lib/config";
 import { formatETH, formatLPT, formatNumber, shortAddress } from "@/lib/format";
 import { useOrchestrators, usePrices, useProtocol } from "@/lib/hooks/queries";
 import { getCompromisedOrchestrator } from "@/lib/orchestrators/compromised";
@@ -37,6 +42,7 @@ import {
   MIN_HISTORY,
   rankByYield,
 } from "@/lib/orchestrators/ranking";
+import { hasRates } from "@/lib/orchestrators/setup";
 import { TERMS } from "@/lib/orchestrators/terms";
 import { searchRank } from "@/lib/search";
 import type { Orchestrator } from "@/lib/subgraph/network";
@@ -712,8 +718,40 @@ function CompromisedHeading({ className }: { className?: string }) {
   );
 }
 
+/**
+ * Whether to offer setting one up: not to a wallet that already has. One that
+ * staked to itself but never set its rates still sees it, to finish.
+ */
+function useOffersSetup() {
+  const { address } = useAccount();
+  const onBm = {
+    address: PROTOCOL_CONTRACTS.BondingManager,
+    abi: bondingManager,
+    chainId: L2_CHAIN.id,
+  } as const;
+  const { data, isError } = useReadContracts({
+    allowFailure: false,
+    contracts: [
+      { ...onBm, functionName: "isRegisteredTranscoder", args: [address!] },
+      { ...onBm, functionName: "getTranscoder", args: [address!] },
+    ],
+    query: { enabled: Boolean(address) },
+  });
+  if (!address || isError) return true;
+  // Nothing until it's known, so it never shows and then goes.
+  if (!data) return false;
+  const [registered, info] = data;
+  return !(
+    registered && hasRates({ cut: Number(info[1]), share: Number(info[2]) })
+  );
+}
+
 export default function OrchestratorsPage() {
   const { data } = useOrchestrators();
+  const { open } = useStaking();
+  const offersSetup = useOffersSetup();
+  const actionsSlot = useSlot(PAGE_ACTIONS_SLOT);
+  const becomeOne = () => open({ kind: "becomeOrchestrator" });
   useEffect(() => trackEvent("orchestrators_page_viewed"), []);
   return (
     <Page>
@@ -725,9 +763,31 @@ export default function OrchestratorsPage() {
             : "The active set, ranked by what each orchestrator actually paid its delegators."
         }
       />
+      {/* In the header on desktop. On smaller screens it's a line under the
+          list instead, so it doesn't push down what most people came for. */}
+      {offersSetup &&
+        actionsSlot &&
+        createPortal(
+          <Button size="sm" className="max-lg:hidden" onClick={becomeOne}>
+            Become an orchestrator
+          </Button>,
+          actionsSlot
+        )}
       <Suspense fallback={<Skeleton className="h-[480px] w-full rounded-md" />}>
         <OrchestratorTable />
       </Suspense>
+      {offersSetup && (
+        <p className="mt-6 text-ui-body text-muted-foreground lg:hidden">
+          Run a node?{" "}
+          <button
+            type="button"
+            onClick={becomeOne}
+            className="cursor-pointer font-medium text-foreground underline-offset-2 hover:underline"
+          >
+            Become an orchestrator
+          </button>
+        </p>
+      )}
     </Page>
   );
 }

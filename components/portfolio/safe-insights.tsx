@@ -52,8 +52,16 @@ function PollName({ address }: { address: string }) {
 const SUPPORT = ["Against", "For", "Abstain"];
 
 /** The proposal in a phrase; an approval alongside a delegation is implied. */
-function summary(actions: ProposalAction[]): React.ReactNode {
+function summary(actions: ProposalAction[], safe: string): React.ReactNode {
   const main = actions.find((a) => a.kind !== "approve") ?? actions[0];
+  // Staking to itself and setting its rates in one go.
+  if (
+    main.kind === "delegate" &&
+    main.to === safe &&
+    actions.some((a) => a.kind === "setRates")
+  ) {
+    return <>Set up as an orchestrator</>;
+  }
   switch (main.kind) {
     case "delegate":
       return (
@@ -139,7 +147,7 @@ export function safeInsights(
         external: true,
         title: (
           <>
-            {summary(p.actions)} is waiting in{" "}
+            {summary(p.actions, p.safe.toLowerCase())} is waiting in{" "}
             <WalletName address={p.safe} label={label} />
           </>
         ),

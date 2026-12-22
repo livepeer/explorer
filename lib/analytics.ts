@@ -50,6 +50,7 @@ export type TxAction =
   // An orchestrator's own settings
   | "set_reward_caller"
   | "set_rates"
+  | "become_orchestrator"
   // Governance
   | "vote_poll"
   | "vote_proposal"

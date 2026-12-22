@@ -13,9 +13,13 @@ export function RewardCallerField({
   input,
   problem,
   disabled,
+  label = "Reward caller's address or ENS name",
+  autoFocus = true,
 }: {
   value: string;
   onChange: (v: string) => void;
+  label?: string;
+  autoFocus?: boolean;
   input: ReturnType<typeof useAddressInput>;
   /** Why the address can't be used. */
   problem: string | null;
@@ -23,11 +27,9 @@ export function RewardCallerField({
 }) {
   return (
     <label className="flex flex-col gap-1.5">
-      <span className="text-ui-caption text-muted-foreground">
-        Reward caller&apos;s address or ENS name
-      </span>
+      <span className="text-ui-caption text-muted-foreground">{label}</span>
       <Input
-        autoFocus
+        autoFocus={autoFocus}
         autoComplete="off"
         spellCheck={false}
         disabled={disabled}

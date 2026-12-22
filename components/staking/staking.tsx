@@ -160,6 +160,7 @@ import {
   txErrorMessage,
 } from "@/lib/tx";
 
+import { BecomeOrchestrator } from "./become-orchestrator";
 import { RateField, RewardCallerField } from "./manage-fields";
 import { type Recipient, RecipientPicker, RecipientRow } from "./recipient";
 
@@ -214,6 +215,8 @@ export type StakingAction = (
   | { kind: "setRewardCaller"; remove?: boolean }
   /** Change this orchestrator's reward cut and fee share. */
   | { kind: "setRates" }
+  /** Stake to yourself, set your rates and choose a reward caller. */
+  | { kind: "becomeOrchestrator" }
 ) & {
   /**
    * The account this action is for. When it isn't the account active in
@@ -224,7 +227,7 @@ export type StakingAction = (
 };
 
 /** How to run the service that calls reward from a separate wallet. */
-const REWARD_CALLER_GUIDE =
+export const REWARD_CALLER_GUIDE =
   "https://github.com/livepeer/node/blob/main/docs/reward-caller.md";
 
 const StakingContext = createContext<{
@@ -334,7 +337,7 @@ export function StakingProvider({ children }: { children: React.ReactNode }) {
 
 type Step = { key: string; label: string };
 
-function useTx(
+export function useTx(
   onConfirmed: () => void,
   signer: string | undefined,
   isSafe: boolean | undefined,
@@ -622,13 +625,16 @@ export function Notice({
  * before it can be delegated. When it's the LPT the form needs, the notice
  * says that's why; otherwise it's offered as extra.
  */
-function OnEthereum({
+export function OnEthereum({
   lpt,
   needed,
+  verb = "delegate",
   onBridge,
 }: {
   lpt: number;
   needed: boolean;
+  /** What the LPT is for: orchestrators stake it. */
+  verb?: "delegate" | "stake";
   onBridge: () => void;
 }) {
   const bridgeButton = (
@@ -644,8 +650,8 @@ function OnEthereum({
     <Notice>
       <span className="text-foreground tabular-nums">{formatLPT(lpt)}</span>{" "}
       {needed
-        ? "in this wallet is on Ethereum. Bridge it to Arbitrum to delegate it"
-        : "more in this wallet is on Ethereum. Bridge it to Arbitrum to delegate it too"}{" "}
+        ? `in this wallet is on Ethereum. Bridge it to Arbitrum to ${verb} it`
+        : `more in this wallet is on Ethereum. Bridge it to Arbitrum to ${verb} it too`}{" "}
       (about 15 minutes). {bridgeButton}
     </Notice>
   );
@@ -720,6 +726,7 @@ const VERB: Record<StakingAction["kind"], string> = {
   claimMigrated: "claim its stake",
   setRewardCaller: "change its reward caller",
   setRates: "change its reward cut and fee share",
+  becomeOrchestrator: "set it up as an orchestrator",
 };
 
 /**
@@ -737,6 +744,7 @@ const TX_ACTION: Record<StakingAction["kind"], TxAction> = {
   claimMigrated: "claim_migrated",
   setRewardCaller: "set_reward_caller",
   setRates: "set_rates",
+  becomeOrchestrator: "become_orchestrator",
 };
 
 /**
@@ -763,6 +771,11 @@ function AccountGate({
 
   if (target && active && target === active) {
     // Keyed so a later account switch restarts the flow with fresh reads.
+    if (action.kind === "becomeOrchestrator") {
+      return (
+        <BecomeOrchestrator key={active} signer={active} onDone={onDone} />
+      );
+    }
     return (
       <StakingFlow
         key={`${active}:${action.kind}:${
