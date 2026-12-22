@@ -1,8 +1,11 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight } from "lucide-react";
+import { useEffect, useRef } from "react";
 import { zeroAddress } from "viem";
-import { useReadContract } from "wagmi";
+import { useConfig, useReadContract } from "wagmi";
+import { getBlockNumber } from "wagmi/actions";
 
 import { Identity, useIdentity } from "@/components/identity";
 import { Card, SectionHeader } from "@/components/page";
@@ -21,6 +24,7 @@ import type { ProposalAction } from "@/lib/safe/proposals";
 import { type SafeProposal, safeTxUrl } from "@/lib/safe/queue";
 import { useProtocolContract } from "@/lib/staking/contracts";
 import type { OrchestratorDetail } from "@/lib/subgraph/network";
+import { refreshWhenIndexed } from "@/lib/subgraph/sync";
 
 function CallerName({ address, label }: { address: string; label?: string }) {
   const { name } = useIdentity(address);
@@ -92,9 +96,35 @@ export function ManageOrchestrator({
     functionName: "transcoderToRewardCaller",
     args: [o.id as `0x${string}`],
     chainId: L2_CHAIN.id,
-    query: { enabled: Boolean(bm && mine) },
+    query: { enabled: Boolean(bm && mine), refetchOnWindowFocus: true },
   });
   const proposals = useSafeProposals(mine ? [o.id] : []);
+  // A queued change that's gone was executed (or rejected), usually long
+  // after its dialog closed, so what's shown here is read again.
+  const config = useConfig();
+  const queryClient = useQueryClient();
+  const queued = [
+    ...pendingFor(proposals, "setRewardCaller"),
+    ...pendingFor(proposals, "setRates"),
+  ].map((p) => p.proposal.id);
+  const queuedKey = queued.join();
+  const lastQueued = useRef(queued);
+  useEffect(() => {
+    const left = lastQueued.current.some((id) => !queued.includes(id));
+    lastQueued.current = queued;
+    if (!left) return;
+    refetch();
+    // The rates come from the subgraph, which trails the chain.
+    getBlockNumber(config, { chainId: L2_CHAIN.id })
+      .catch(() => undefined)
+      .then((block) =>
+        refreshWhenIndexed(queryClient, block, [
+          ["orchestrator"],
+          ["orchestrators"],
+        ])
+      );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queuedKey]);
   if (!mine) return null;
 
   const labelOf = (address: string) =>

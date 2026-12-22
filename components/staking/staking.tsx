@@ -868,6 +868,10 @@ function StakingFlow({
     action.kind === "transfer" ? action.amount ?? "" : ""
   );
   const [error, setError] = useState<string | null>(null);
+  // From the press of the button until it's sent or fails, which includes
+  // the checks before the wallet is asked: what's shown is what's signed,
+  // and a second press can't send it twice.
+  const [submitting, setSubmitting] = useState(false);
 
   const account = address?.toLowerCase();
   const activeSet = useMemo(
@@ -2509,7 +2513,7 @@ function StakingFlow({
                 onChange={setCallerInput}
                 input={newCaller}
                 problem={problem}
-                disabled={tx.busy}
+                disabled={submitting || tx.busy}
               />
               <Notice>
                 Setting it here doesn&apos;t start anything. The wallet needs a
@@ -2605,7 +2609,7 @@ function StakingFlow({
             autoFocus
             value={cutValue}
             onChange={setTypedCut}
-            disabled={!loaded || tx.busy}
+            disabled={!loaded || submitting || tx.busy}
             split={(r) =>
               `Of LPT rewards, you keep ${formatRate(
                 r
@@ -2617,7 +2621,7 @@ function StakingFlow({
             label="Fee share"
             value={shareValue}
             onChange={setTypedShare}
-            disabled={!loaded || tx.busy}
+            disabled={!loaded || submitting || tx.busy}
             split={(r) =>
               `Of ETH fees, delegators share ${formatRate(
                 r
@@ -2691,7 +2695,7 @@ function StakingFlow({
   const finished = tx.confirmed;
   // Queued in a Safe: the approval alone, or the action itself.
   const proposed = tx.proposed || approveTx.proposed;
-  const busy = approveTx.busy || tx.busy;
+  const busy = submitting || approveTx.busy || tx.busy;
   const stage = approveTx.stage ?? tx.stage;
   const pendingHash = isSafe
     ? undefined
@@ -2928,11 +2932,14 @@ function StakingFlow({
             disabled={!canRun || busy || checking}
             onClick={async () => {
               setError(null);
+              setSubmitting(true);
               try {
                 await run();
               } catch (e) {
                 setError(txErrorMessage(e));
                 trackTransactionFailed(pressed, e);
+              } finally {
+                setSubmitting(false);
               }
             }}
           >
