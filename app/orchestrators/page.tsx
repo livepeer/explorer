@@ -751,7 +751,8 @@ function useOffersSetup() {
   // Nothing until it's known, so it never shows and then goes.
   if (!data) return false;
   if (!registered) return true;
-  return !rated && setBefore.data === false;
+  // If that can't be read, offer it: someone partway needs a way back in.
+  return !rated && (setBefore.isError || setBefore.data === false);
 }
 
 export default function OrchestratorsPage() {

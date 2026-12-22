@@ -46,7 +46,7 @@ describe("safeInsights", () => {
       { kind: "setRates", rewardCut: 100_000, feeShare: 500_000 },
     ];
     expect(title(setup)).toMatch(
-      /^Set up as an orchestrator \(1\S* LPT staked, 10% reward cut, 50% fee share\) is waiting in /
+      /^Set up as an orchestrator \(staking 1\S* LPT from the wallet and any existing stake, 10% reward cut, 50% fee share\) is waiting in /
     );
     expect(
       title([...setup, { kind: "undelegate", amount: LPT }])

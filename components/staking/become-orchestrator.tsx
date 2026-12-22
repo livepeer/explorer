@@ -52,6 +52,7 @@ import {
 } from "@/lib/hooks/address-input";
 import { LIVE_READ, refetchUntil } from "@/lib/hooks/live-read";
 import {
+  hasSetRatesKey,
   useHasSetRates,
   useNextActiveSet,
   useOrchestrators,
@@ -232,7 +233,10 @@ export function BecomeOrchestrator({
   const caller = useAddressInput(callerInput);
   const [screen, setScreen] = useState<Screen>("stake");
   const [done, setDone] = useState<ReadonlySet<SetupStep>>(new Set());
-  const [syncing, setSyncing] = useState(false);
+  // Confirmed, but not yet seen by the node that answers for the next step.
+  const [awaiting, setAwaiting] = useState<SetupStep | null>(null);
+  const [late, setLate] = useState(false);
+  const syncing = awaiting != null;
   const [error, setError] = useState<string | null>(null);
   // From the press of the button, so nothing changes or is sent twice
   // during the checks before the wallet is asked.
@@ -457,13 +461,24 @@ export function BecomeOrchestrator({
   /* ── Signing ─────────────────────────────────────────────────────────── */
 
   // Marked done once a node shows it: the next step is refused by one that
-  // is a block behind.
-  const confirmed = (step: SetupStep, seen: () => Promise<unknown>) => () => {
-    setSyncing(true);
-    seen().finally(() => {
-      setDone((d) => new Set(d).add(step));
-      setSyncing(false);
-    });
+  // is a block behind. It's asked every second at first, then as often as
+  // the reads above repeat, for as long as that takes.
+  const seen: Record<SetupStep, boolean> = {
+    approve: (allowance ?? 0n) >= amountWei,
+    stake: registered === true,
+    rates: rates.cut === ratesNow.cut && rates.share === ratesNow.share,
+    caller: typed != null && typed === current,
+  };
+  const arrived = awaiting != null && seen[awaiting];
+  useEffect(() => {
+    if (!awaiting || !arrived) return;
+    setDone((d) => new Set(d).add(awaiting));
+    setAwaiting(null);
+  }, [awaiting, arrived]);
+  const confirmed = (step: SetupStep, look: () => Promise<boolean>) => () => {
+    setLate(false);
+    setAwaiting(step);
+    look().then((found) => setLate(!found));
   };
   const approveTx = useTx(
     confirmed("approve", () =>
@@ -483,13 +498,23 @@ export function BecomeOrchestrator({
     STEP_ACTION.stake
   );
   const ratesTx = useTx(
-    confirmed("rates", () => refetch()),
+    confirmed("rates", () => {
+      // Known now, before the subgraph has it.
+      queryClient.setQueryData(hasSetRatesKey(signer), true);
+      return refetchUntil(
+        refetch,
+        (r) =>
+          Number(r?.[1][1]) === rates.cut && Number(r?.[1][2]) === rates.share
+      );
+    }),
     signer,
     isSafe,
     STEP_ACTION.rates
   );
   const callerTx = useTx(
-    confirmed("caller", () => refetch()),
+    confirmed("caller", () =>
+      refetchUntil(refetch, (r) => r?.[4].toLowerCase() === typed)
+    ),
     signer,
     isSafe,
     STEP_ACTION.caller
@@ -524,11 +549,13 @@ export function BecomeOrchestrator({
     ]);
   };
   const lastBlock = [callerTx, ratesTx, stakeTx].find((t) => t.block)?.block;
+  // After each one, not just the last: the dialog can be closed partway.
   useEffect(() => {
-    if (!finished) return;
-    toast.success("Orchestrator set up");
-    refresh(lastBlock);
+    if (lastBlock) refresh(lastBlock);
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastBlock]);
+  useEffect(() => {
+    if (finished) toast.success("Orchestrator set up");
   }, [finished]);
 
   const calls = () => {
@@ -801,6 +828,16 @@ export function BecomeOrchestrator({
     },
   };
 
+  // Where the stake is entered, and again where it's signed.
+  const belowCutoff = entry && !entry.enters && (
+    <Notice>
+      The active set is full, and the smallest of its {Number(poolSize)}{" "}
+      orchestrators has {formatLPT(entry.threshold)}. You can set up with less,
+      but you won&apos;t earn until your total passes that. LPT delegated from
+      other wallets counts, so most of it can stay in a cold wallet.
+    </Notice>
+  );
+
   const blockedNotice = blocked && (
     <Notice tone="warning">
       {blocked === "round_not_started"
@@ -897,15 +934,7 @@ export function BecomeOrchestrator({
                 }}
               />
             )}
-            {loaded && entry && !entry.enters && enough && (
-              <Notice>
-                The active set is full, and the smallest of its{" "}
-                {Number(poolSize)} orchestrators has{" "}
-                {formatLPT(entry.threshold)}. You can set up with less, but you
-                won&apos;t earn until your total passes that. LPT delegated from
-                other wallets counts, so most of it can stay in a cold wallet.
-              </Notice>
-            )}
+            {enough && belowCutoff}
           </>
         )}
 
@@ -991,6 +1020,23 @@ export function BecomeOrchestrator({
                   Open the Explorer in your Safe
                 </GuideLink>{" "}
                 to sign them all at once.
+              </Notice>
+            )}
+            {staking &&
+              (entry ? (
+                belowCutoff
+              ) : (
+                <Notice>
+                  Couldn&apos;t check how much stake the active set takes right
+                  now. You won&apos;t earn until your total passes its smallest
+                  member&apos;s.
+                </Notice>
+              ))}
+            {syncing && late && (
+              <Notice tone="warning">
+                {awaiting === "approve"
+                  ? "The approval is confirmed, but the network doesn't show enough LPT approved yet. Still checking. If you approved a lower amount in your wallet, close this and open it again."
+                  : "That's confirmed, but the network is slow to show it. Still checking, and there's nothing to sign again."}
               </Notice>
             )}
             {staking && settles === "rewards" ? (

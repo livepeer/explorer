@@ -91,7 +91,7 @@ export function activeSetEntry({
 }
 
 export type QueuedSetup = {
-  /** LPT staked, in wei. */
+  /** LPT added from the wallet, in wei. Stake it already has moves too. */
   amount: bigint;
   rates?: { cut: number; share: number };
   caller?: string;
@@ -132,7 +132,11 @@ export const setupTerms = (
   formatAddress: (address: string) => string
 ) =>
   [
-    `${formatLPT(fromWei(amount))} staked`,
+    amount > 0n
+      ? `staking ${formatLPT(
+          fromWei(amount)
+        )} from the wallet and any existing stake`
+      : "staking all of its existing stake",
     rates && `${formatRate(rates.cut)}% reward cut`,
     rates && `${formatRate(rates.share)}% fee share`,
     caller && `reward caller ${formatAddress(caller)}`,

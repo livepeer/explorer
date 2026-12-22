@@ -129,14 +129,27 @@ export function useNextActiveSet() {
     queryFn: () => fetchNextActiveSet(round!),
     enabled: round != null,
     staleTime: MINUTE,
+    // The stake it takes moves as others delegate.
+    refetchInterval: MINUTE,
   });
 }
 
+export const hasSetRatesKey = (id: string | undefined) => [
+  "orchestrators",
+  "has-set-rates",
+  id?.toLowerCase(),
+];
+
 /** Whether `id` has ever set its rates, zeros included. */
 export function useHasSetRates(id: string | undefined, enabled = true) {
+  const queryClient = useQueryClient();
+  const queryKey = hasSetRatesKey(id);
   return useQuery({
-    queryKey: ["orchestrators", "has-set-rates", id?.toLowerCase()],
-    queryFn: () => fetchHasSetRates(id!),
+    queryKey,
+    // Once true it stays true, even while the subgraph is behind a change
+    // that was just confirmed.
+    queryFn: async () =>
+      queryClient.getQueryData(queryKey) === true || fetchHasSetRates(id!),
     enabled: Boolean(id) && enabled,
     staleTime: MINUTE,
   });

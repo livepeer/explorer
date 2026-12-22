@@ -158,11 +158,18 @@ describe("queuedSetup", () => {
     });
     expect(setupTerms(setup, (a) => a)).toMatch(
       new RegExp(
-        `^1\\S* LPT staked, 10% reward cut, 50% fee share, reward caller ${OTHER}$`
+        `^staking 1\\S* LPT from the wallet and any existing stake, 10% reward cut, 50% fee share, reward caller ${OTHER}$`
       )
     );
     // Signed a step at a time, the stake is queued on its own.
     expect(queuedSetup([approve, stake], ME)).toEqual({ amount: LPT });
+  });
+
+  it("says when only existing stake moves", () => {
+    const setup = queuedSetup([{ ...stake, amount: 0n }, rates], ME)!;
+    expect(setupTerms(setup, (a) => a)).toBe(
+      "staking all of its existing stake, 10% reward cut, 50% fee share"
+    );
   });
 
   it("isn't one if it does anything else", () => {
