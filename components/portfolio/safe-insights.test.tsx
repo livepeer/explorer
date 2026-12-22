@@ -1,4 +1,5 @@
-import { renderToStaticMarkup } from "react-dom/server";
+/** @jest-environment jsdom */
+import { render } from "@testing-library/react";
 
 import type { SafeProposal } from "@/lib/safe/queue";
 
@@ -8,6 +9,12 @@ const SAFE = "0x1111111111111111111111111111111111111111";
 const ORCH = "0xb29178bd5e0da702ab69129048af7b9fcf222026";
 const LPT = 10n ** 18n;
 
+// viem needs TextEncoder, which jsdom doesn't have.
+jest.mock("viem", () => {
+  const { TextEncoder, TextDecoder } = jest.requireActual("util");
+  Object.assign(globalThis, { TextEncoder, TextDecoder });
+  return jest.requireActual("viem");
+});
 jest.mock("@/components/governance/model", () => ({}));
 jest.mock("@/components/identity", () => ({ useIdentity: () => ({}) }));
 jest.mock("@/lib/hooks/queries", () => ({ useGovernance: () => ({}) }));
@@ -20,7 +27,7 @@ const title = (actions: SafeProposal["actions"]) => {
     [{ id: "a", safe: SAFE, nonce: 1, confirmations: 1, required: 2, actions }],
     []
   );
-  return renderToStaticMarkup(<>{insight.title}</>).replace(/<[^>]+>/g, "");
+  return render(<>{insight.title}</>).container.textContent;
 };
 
 describe("safeInsights", () => {
