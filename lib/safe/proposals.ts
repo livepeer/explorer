@@ -5,6 +5,7 @@ import {
   hexToNumber,
   isAddressEqual,
   slice,
+  zeroAddress,
 } from "viem";
 
 import { bondingManager } from "@/lib/abis/BondingManager";
@@ -21,6 +22,10 @@ export type ProposalAction =
   | { kind: "withdrawStake"; lockId: bigint }
   | { kind: "withdrawFees"; amount: bigint }
   | { kind: "approve"; amount: bigint }
+  /** `caller` is absent when it's being removed. */
+  | { kind: "setRewardCaller"; caller?: string }
+  /** In the contract's parts per million. */
+  | { kind: "setRates"; rewardCut: number; feeShare: number }
   | { kind: "treasuryVote"; proposal: bigint; support: number }
   | { kind: "pollVote"; poll: string; choice: bigint };
 
@@ -132,6 +137,19 @@ export function describeCall(
         return { kind: "withdrawStake", lockId: a[0] as bigint };
       case "withdrawFees":
         return { kind: "withdrawFees", amount: a[1] as bigint };
+      case "setRewardCaller": {
+        const caller = (a[0] as string).toLowerCase();
+        return caller === zeroAddress
+          ? { kind: "setRewardCaller" }
+          : { kind: "setRewardCaller", caller };
+      }
+      case "transcoder":
+      case "transcoderWithHint":
+        return {
+          kind: "setRates",
+          rewardCut: Number(a[0]),
+          feeShare: Number(a[1]),
+        };
     }
   }
 

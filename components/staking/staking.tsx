@@ -92,7 +92,11 @@ import {
   shortAddress,
   toWei,
 } from "@/lib/format";
-import { ensUncheckedMessage, recheckEns } from "@/lib/hooks/address-input";
+import {
+  ensUncheckedMessage,
+  recheckEns,
+  useAddressInput,
+} from "@/lib/hooks/address-input";
 import { LIVE_READ, refetchUntil } from "@/lib/hooks/live-read";
 import {
   useOrchestrators,
@@ -105,6 +109,12 @@ import { useIsSafe } from "@/lib/hooks/safe";
 import { useAddresses, usePortfolioAccounts } from "@/lib/hooks/watchlist";
 import { useMigrationClaim } from "@/lib/migration/claim";
 import { getCompromisedOrchestrator } from "@/lib/orchestrators/compromised";
+import {
+  formatRate,
+  parseRate,
+  RATE_UNIT,
+  ratesBlocker,
+} from "@/lib/orchestrators/manage";
 import {
   imitatedWallet,
   imitationMessage,
@@ -125,6 +135,7 @@ import { useProtocolContract } from "@/lib/staking/contracts";
 import {
   findCutSpike,
   RECENT_DAYS,
+  SPIKE_POINTS,
   WINDOW_DAYS,
 } from "@/lib/staking/cut-spike";
 import {
@@ -149,6 +160,7 @@ import {
   txErrorMessage,
 } from "@/lib/tx";
 
+import { RateField, RewardCallerField } from "./manage-fields";
 import { type Recipient, RecipientPicker, RecipientRow } from "./recipient";
 
 /* ── Action model ────────────────────────────────────────────────────────── */
@@ -198,6 +210,10 @@ export type StakingAction = (
     }
   /** Claim stake and fees held since the move to Arbitrum (LIP-73). */
   | { kind: "claimMigrated" }
+  /** Choose the wallet that calls reward for this orchestrator (LIP-118). */
+  | { kind: "setRewardCaller"; remove?: boolean }
+  /** Change this orchestrator's reward cut and fee share. */
+  | { kind: "setRates" }
 ) & {
   /**
    * The account this action is for. When it isn't the account active in
@@ -206,6 +222,10 @@ export type StakingAction = (
    */
   account?: string;
 };
+
+/** How to run the service that calls reward from a separate wallet. */
+const REWARD_CALLER_GUIDE =
+  "https://github.com/livepeer/node/blob/main/docs/reward-caller.md";
 
 const StakingContext = createContext<{
   open: (a: StakingAction) => void;
@@ -698,6 +718,8 @@ const VERB: Record<StakingAction["kind"], string> = {
   transfer: "transfer its stake",
   authorizeBonder: "authorize the transfer",
   claimMigrated: "claim its stake",
+  setRewardCaller: "change its reward caller",
+  setRates: "change its reward cut and fee share",
 };
 
 /**
@@ -713,6 +735,8 @@ const TX_ACTION: Record<StakingAction["kind"], TxAction> = {
   transfer: "transfer",
   authorizeBonder: "authorize",
   claimMigrated: "claim_migrated",
+  setRewardCaller: "set_reward_caller",
+  setRates: "set_rates",
 };
 
 /**
@@ -953,7 +977,10 @@ function StakingFlow({
     abi: roundsManager,
     functionName: "currentRound",
     chainId: L2_CHAIN.id,
-    query: { ...LIVE_READ, enabled: claiming || settling },
+    query: {
+      ...LIVE_READ,
+      enabled: claiming || settling || action.kind === "setRates",
+    },
   });
   const currentRound =
     chainRound != null
@@ -1110,6 +1137,67 @@ function StakingFlow({
   } = useThirdPartyBonders(
     authorizing && action.authorized ? signer : undefined
   );
+  // An orchestrator's settings, read from the chain: what's set now, and
+  // whether the protocol takes new rates at this point in the round.
+  const settingCaller = action.kind === "setRewardCaller";
+  const settingRates = action.kind === "setRates";
+  const [callerInput, setCallerInput] = useState("");
+  const newCaller = useAddressInput(callerInput);
+  const {
+    data: rewardCaller,
+    isError: rewardCallerUnread,
+    refetch: refetchRewardCaller,
+  } = useReadContract({
+    address: bm,
+    abi: bondingManager,
+    functionName: "transcoderToRewardCaller",
+    args: [signer as `0x${string}`],
+    chainId: L2_CHAIN.id,
+    query: { ...LIVE_READ, enabled: Boolean(settingCaller && bm) },
+  });
+  const { data: ratesReads, isError: ratesUnread } = useReadContracts({
+    allowFailure: false,
+    contracts: [
+      {
+        address: bm,
+        abi: bondingManager,
+        functionName: "getTranscoder",
+        args: [signer as `0x${string}`],
+        chainId: L2_CHAIN.id,
+      },
+      {
+        address: bm,
+        abi: bondingManager,
+        functionName: "isActiveTranscoder",
+        args: [signer as `0x${string}`],
+        chainId: L2_CHAIN.id,
+      },
+      {
+        address: bm,
+        abi: bondingManager,
+        functionName: "isRegisteredTranscoder",
+        args: [signer as `0x${string}`],
+        chainId: L2_CHAIN.id,
+      },
+      {
+        address: PROTOCOL_CONTRACTS.RoundsManager,
+        abi: roundsManager,
+        functionName: "currentRoundInitialized",
+        chainId: L2_CHAIN.id,
+      },
+      {
+        address: PROTOCOL_CONTRACTS.RoundsManager,
+        abi: roundsManager,
+        functionName: "currentRoundLocked",
+        chainId: L2_CHAIN.id,
+      },
+    ],
+    query: { ...LIVE_READ, enabled: Boolean(settingRates && bm) },
+  });
+  // Null until edited, so the fields show what's set now once it's read.
+  const [typedCut, setTypedCut] = useState<string | null>(null);
+  const [typedShare, setTypedShare] = useState<string | null>(null);
+
   // LPT this wallet holds on Ethereum can't be delegated until it's bridged,
   // so the delegate form points to the bridge when there's some.
   const { bridge } = useBridge();
@@ -1150,6 +1238,7 @@ function StakingFlow({
     refetchBalance();
     refetchAllowance();
     refetchStatus();
+    if (settingCaller) refetchRewardCaller();
     if (authorizing) {
       refetchAuthorized();
       // The transfer this unblocks is checked again, not read from cache.
@@ -2332,6 +2421,228 @@ function StakingFlow({
       };
       break;
     }
+    case "setRewardCaller": {
+      const removing = Boolean(action.remove);
+      const current =
+        rewardCaller == null || rewardCaller === zeroAddress
+          ? undefined
+          : rewardCaller.toLowerCase();
+      const typed = newCaller.address;
+      const imitated = typed
+        ? imitatedWallet(typed, [
+            ...portfolio,
+            ...(current ? [{ address: current }] : []),
+          ])
+        : undefined;
+      const problem = newCaller.disagree
+        ? "Ethereum nodes gave different addresses for that name, so it can't be trusted. Paste the address instead."
+        : newCaller.invalid || typed === zeroAddress
+        ? "Not a valid address or ENS name"
+        : typed === signer
+        ? "That's this orchestrator, which can always call reward itself. Use a separate wallet."
+        : typed && typed === current && !tx.hash
+        ? "That's already the reward caller."
+        : imitated
+        ? imitationMessage(imitated)
+        : null;
+      title = removing
+        ? "Remove reward caller"
+        : current
+        ? "Change reward caller"
+        : "Set reward caller";
+      description = removing
+        ? "This orchestrator will have to call reward itself every round."
+        : "A separate wallet that calls reward for this orchestrator each round, so this one can stay offline. It can't move stake or fees, vote, or change settings.";
+      cta = title;
+      successTitle = removing ? "Reward caller removed" : "Reward caller set";
+      successBody = removing
+        ? "Call reward from this orchestrator every round, or its delegators earn no rewards."
+        : "It can call reward from now on. Check that it does next round: a missed round's rewards can't be recovered.";
+      checking = rewardCaller == null && !rewardCallerUnread;
+      alreadyDone = removing && rewardCaller != null && !current;
+      canRun =
+        canRun &&
+        rewardCaller != null &&
+        (removing
+          ? current != null
+          : Boolean(typed) && !problem && !newCaller.resolving);
+      body = (
+        <>
+          {rewardCallerUnread && rewardCaller == null && (
+            <Notice tone="warning">
+              Couldn&apos;t read the current reward caller. Trying again.
+            </Notice>
+          )}
+          {current && (
+            <div className="flex flex-col gap-1.5">
+              <span className="text-ui-caption text-muted-foreground">
+                Reward caller now
+              </span>
+              <div className="rounded-lg border border-hairline p-3">
+                <Identity
+                  address={current}
+                  href={null}
+                  size={26}
+                  label={portfolio.find((a) => a.address === current)?.label}
+                />
+              </div>
+            </div>
+          )}
+          {alreadyDone && <Notice>No reward caller is set.</Notice>}
+          {!removing && (
+            <>
+              <RewardCallerField
+                value={callerInput}
+                onChange={setCallerInput}
+                input={newCaller}
+                problem={problem}
+                disabled={tx.busy}
+              />
+              <Notice>
+                Setting it here doesn&apos;t start anything. The wallet needs a
+                little ETH on Arbitrum for gas, and a service running that calls
+                reward with it.{" "}
+                <a
+                  href={REWARD_CALLER_GUIDE}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-medium text-foreground underline-offset-2 hover:underline"
+                >
+                  How to run one
+                </a>
+              </Notice>
+            </>
+          )}
+        </>
+      );
+      run = async () => {
+        // A name that now points somewhere else is never signed for.
+        if (!removing && newCaller.ens) {
+          const again = await recheckEns(newCaller.ens, typed!);
+          if (again === "unchecked") {
+            throw new TxBlocked(ensUncheckedMessage(newCaller.ens));
+          }
+          if (again === "moved") {
+            throw new TxBlocked(
+              `${newCaller.ens} no longer points to the address shown, so nothing was sent. Enter it again.`
+            );
+          }
+        }
+        await tx.send({
+          address: bm!,
+          abi: bondingManager,
+          functionName: "setRewardCaller",
+          args: [removing ? zeroAddress : (typed as `0x${string}`)],
+        });
+      };
+      break;
+    }
+    case "setRates": {
+      const [info, active, registered, roundInitialized, roundLocked] =
+        ratesReads ?? [];
+      const loaded = info != null && currentRound != null;
+      const cutNow = info != null ? Number(info[1]) : null;
+      const shareNow = info != null ? Number(info[2]) : null;
+      const cutValue = typedCut ?? (cutNow != null ? formatRate(cutNow) : "");
+      const shareValue =
+        typedShare ?? (shareNow != null ? formatRate(shareNow) : "");
+      const cut = parseRate(cutValue);
+      const share = parseRate(shareValue);
+      const blocker = loaded
+        ? ratesBlocker({
+            registered: registered!,
+            active: active!,
+            lastRewardRound: Number(info[0]),
+            currentRound,
+            roundInitialized: roundInitialized!,
+            roundLocked: roundLocked!,
+          })
+        : null;
+      const nextRound =
+        nextRoundIn != null && nextRoundIn > 60
+          ? `, in about ${formatDuration(nextRoundIn)}`
+          : "";
+      const raisesSharply =
+        cut != null &&
+        cutNow != null &&
+        cut - cutNow >= SPIKE_POINTS * (RATE_UNIT / 100);
+      title = "Change reward cut and fee share";
+      description = active
+        ? "New rates apply from the next round. Your delegators can see every change."
+        : active === false
+        ? "This orchestrator is inactive. Saving also puts it in the active set from the next round, if it has enough stake."
+        : "What this orchestrator keeps, and what it passes on.";
+      cta = "Save changes";
+      successTitle = "Reward cut and fee share changed";
+      successBody = active
+        ? "The new rates apply from the next round. This page updates as soon as the network data catches up."
+        : "This page updates as soon as the network data catches up.";
+      checking = !loaded && !ratesUnread && !roundUnread;
+      canRun =
+        canRun &&
+        loaded &&
+        !blocker &&
+        cut != null &&
+        share != null &&
+        (cut !== cutNow || share !== shareNow);
+      body = (
+        <>
+          <RateField
+            label="Reward cut"
+            autoFocus
+            value={cutValue}
+            onChange={setTypedCut}
+            disabled={!loaded || tx.busy}
+            split={(r) =>
+              `Of LPT rewards, you keep ${formatRate(
+                r
+              )}% and delegators share ${formatRate(RATE_UNIT - r)}%`
+            }
+          />
+          {/* The node calls the other side of this one its fee cut. */}
+          <RateField
+            label="Fee share"
+            value={shareValue}
+            onChange={setTypedShare}
+            disabled={!loaded || tx.busy}
+            split={(r) =>
+              `Of ETH fees, delegators share ${formatRate(
+                r
+              )}% and you keep ${formatRate(RATE_UNIT - r)}% (your fee cut)`
+            }
+          />
+          {!loaded && (ratesUnread || roundUnread) ? (
+            <Notice tone="warning">
+              Couldn&apos;t read the current rates. Trying again.
+            </Notice>
+          ) : blocker ? (
+            <Notice tone="warning">
+              {blocker === "unregistered"
+                ? "This orchestrator has no stake of its own, so the protocol won't take new rates. Delegate some LPT to it from this wallet first."
+                : blocker === "round_not_started"
+                ? "The new round hasn't been started on-chain yet. Rates can be changed once it has, usually within a few minutes."
+                : blocker === "round_locked"
+                ? `Rates are frozen for the last part of each round. You can change them after the next one starts${nextRound}, once reward is called.`
+                : "Reward hasn't been called yet this round, and the protocol only takes new rates after it is. Try again once it has been."}
+            </Notice>
+          ) : raisesSharply ? (
+            <Notice tone="warning">
+              This is a sharp rise in your reward cut. Anyone about to delegate
+              to you is warned about it for {RECENT_DAYS} days.
+            </Notice>
+          ) : null}
+        </>
+      );
+      run = async () => {
+        await tx.send({
+          address: bm!,
+          abi: bondingManager,
+          functionName: "transcoder",
+          args: [BigInt(cut!), BigInt(share!)],
+        });
+      };
+      break;
+    }
     case "withdrawFees": {
       title = "Withdraw fees";
       description =
@@ -2405,6 +2716,16 @@ function StakingFlow({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [alreadyDone]);
 
+  // The orchestrator's page reads the same value: read it until a node that
+  // is a block behind has caught up, so the old one isn't left showing.
+  const showRewardCaller = () => {
+    const wanted =
+      action.kind === "setRewardCaller" && !action.remove
+        ? newCaller.address
+        : zeroAddress;
+    refetchUntil(refetchRewardCaller, (c) => c?.toLowerCase() === wanted);
+  };
+
   useEffect(() => {
     if (tx.reverted || approveTx.reverted) setError(REVERTED);
   }, [tx.reverted, approveTx.reverted]);
@@ -2426,6 +2747,12 @@ function StakingFlow({
     }
     // A claim is read on-chain, so it can refresh now.
     queryClient.invalidateQueries({ queryKey: ["migration-claim"] });
+    // Nothing the subgraph has to catch up on: only the chain is read for it.
+    if (settingCaller) {
+      toast.success(successTitle, { action: view });
+      showRewardCaller();
+      return;
+    }
     const id = toast.loading(`${successTitle} · updating your portfolio…`, {
       action: view,
     });
@@ -2470,6 +2797,11 @@ function StakingFlow({
             id={tx.hash ?? approveTx.hash}
             onExecuted={(block) => {
               refresh();
+              if (settingCaller) {
+                showRewardCaller();
+                toast.success(successTitle);
+                return;
+              }
               if (authorizing) {
                 authorizationChanged(block);
                 toast.success(successTitle);

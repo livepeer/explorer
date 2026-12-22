@@ -68,6 +68,30 @@ describe("describeProposal", () => {
     ).toEqual([{ kind: "delegate", to: ORCH, amount: LPT_5K }]);
   });
 
+  it("reads an orchestrator's settings", () => {
+    const settings = (data: Hex) =>
+      describeProposal({ to: BM, data, operation: 0 }, contracts);
+    const caller = (address: Hex) =>
+      encodeFunctionData({
+        abi: bondingManager,
+        functionName: "setRewardCaller",
+        args: [address],
+      });
+    expect(settings(caller(ORCH))).toEqual([
+      { kind: "setRewardCaller", caller: ORCH },
+    ]);
+    expect(settings(caller(ZERO))).toEqual([{ kind: "setRewardCaller" }]);
+    expect(
+      settings(
+        encodeFunctionData({
+          abi: bondingManager,
+          functionName: "transcoder",
+          args: [100_000n, 50_000n],
+        })
+      )
+    ).toEqual([{ kind: "setRates", rewardCut: 100_000, feeShare: 50_000 }]);
+  });
+
   it("unpacks an approve-and-delegate batch", () => {
     const data = multiSend([
       { to: LPT, data: approve(LPT_5K) },

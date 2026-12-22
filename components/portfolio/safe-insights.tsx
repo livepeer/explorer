@@ -9,6 +9,7 @@ import { useIdentity } from "@/components/identity";
 import { formatETH, formatLPT, fromWei, shortAddress } from "@/lib/format";
 import { useGovernance } from "@/lib/hooks/queries";
 import type { PortfolioAccount } from "@/lib/hooks/watchlist";
+import { formatRate } from "@/lib/orchestrators/manage";
 import type { ProposalAction } from "@/lib/safe/proposals";
 import { type SafeProposal, safeTxUrl } from "@/lib/safe/queue";
 
@@ -75,6 +76,21 @@ function summary(actions: ProposalAction[]): React.ReactNode {
       return <>Withdraw {formatETH(fromWei(main.amount))} in fees</>;
     case "approve":
       return <>Approve {formatLPT(fromWei(main.amount))} for delegating</>;
+    case "setRewardCaller":
+      return main.caller ? (
+        <>
+          Set the reward caller to <WalletName address={main.caller} />
+        </>
+      ) : (
+        <>Remove the reward caller</>
+      );
+    case "setRates":
+      return (
+        <>
+          Set reward cut to {formatRate(main.rewardCut)}% and fee share to{" "}
+          {formatRate(main.feeShare)}%
+        </>
+      );
     case "treasuryVote":
       return (
         <>
