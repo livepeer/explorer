@@ -1268,6 +1268,38 @@ export const bondingManager = [
   {
     inputs: [
       {
+        internalType: "address",
+        name: "_rewardCaller",
+        type: "address",
+      },
+    ],
+    name: "setRewardCaller",
+    outputs: [],
+    stateMutability: "nonpayable",
+    type: "function",
+  },
+  {
+    inputs: [
+      {
+        internalType: "address",
+        name: "",
+        type: "address",
+      },
+    ],
+    name: "transcoderToRewardCaller",
+    outputs: [
+      {
+        internalType: "address",
+        name: "",
+        type: "address",
+      },
+    ],
+    stateMutability: "view",
+    type: "function",
+  },
+  {
+    inputs: [
+      {
         internalType: "uint256",
         name: "_rewardCut",
         type: "uint256",

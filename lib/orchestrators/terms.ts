@@ -11,6 +11,8 @@ export const TERMS = {
     "Completed rounds in which the orchestrator called reward, out of the last 30 it was active. A missed call means its delegators earn no rewards that round.",
   rewardCut: "Share of inflationary rewards the orchestrator keeps.",
   feeShare: "Share of ETH fees passed on to delegators.",
+  rewardCaller:
+    "A separate wallet allowed to call reward for this orchestrator, and nothing else: it can't move stake or fees, vote, or change settings.",
   totalStake:
     "LPT delegated to this orchestrator, its own included. More stake earns a larger share of rewards and work.",
   fees30d:

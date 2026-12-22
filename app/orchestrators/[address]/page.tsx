@@ -16,6 +16,7 @@ import {
   ReplacesBadge,
 } from "@/components/orchestrators/compromised";
 import { OrchestratorDelegators } from "@/components/orchestrators/delegators";
+import { ManageOrchestrator } from "@/components/orchestrators/manage";
 import {
   Card,
   EmptyState,
@@ -655,6 +656,8 @@ export default function OrchestratorPage() {
               sub={o ? `${formatETH(o.totalVolumeETH)} all time` : undefined}
             />
           </KpiStrip>
+
+          {o && <ManageOrchestrator orchestrator={o} className="mt-10" />}
 
           <div className="mt-10 grid grid-cols-1 gap-x-6 gap-y-10 xl:grid-cols-[minmax(0,1fr)_320px]">
             <div className="flex min-w-0 flex-col gap-10">

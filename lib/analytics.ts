@@ -47,6 +47,9 @@ export type TxAction =
   | "transfer"
   | "authorize"
   | "claim_migrated"
+  // An orchestrator's own settings
+  | "set_reward_caller"
+  | "set_rates"
   // Governance
   | "vote_poll"
   | "vote_proposal"

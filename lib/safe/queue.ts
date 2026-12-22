@@ -42,6 +42,8 @@ type TxDetails = {
     hexData?: Hex | null;
     to?: { value: string };
     operation?: number;
+    /** ETH sent, in wei. */
+    value?: string | null;
   } | null;
 };
 
@@ -128,8 +130,14 @@ export async function fetchSafeProposals(
         const to = details?.txData?.to?.value;
         const data = details?.txData?.hexData;
         const operation = details?.txData?.operation;
+        const value = details?.txData?.value;
         if (!to || !data || (operation !== 0 && operation !== 1)) return null;
-        const actions = describeProposal({ to, data, operation }, contracts);
+        if (value == null) return null;
+        const actions = describeProposal(
+          { to, data, operation, value: BigInt(value) },
+          contracts,
+          safe
+        );
         if (!actions.length) return null;
         const info = t.executionInfo!;
         return {

@@ -1,5 +1,7 @@
 "use client";
 
+import { Fragment } from "react";
+
 import {
   pollTitle,
   toProposalId,
@@ -9,7 +11,8 @@ import { useIdentity } from "@/components/identity";
 import { formatETH, formatLPT, fromWei, shortAddress } from "@/lib/format";
 import { useGovernance } from "@/lib/hooks/queries";
 import type { PortfolioAccount } from "@/lib/hooks/watchlist";
-import type { ProposalAction } from "@/lib/safe/proposals";
+import { formatRate } from "@/lib/orchestrators/manage";
+import { namedActions, type ProposalAction } from "@/lib/safe/proposals";
 import { type SafeProposal, safeTxUrl } from "@/lib/safe/queue";
 
 import { type Insight, insightOrchestrator } from "./side-panels";
@@ -48,13 +51,19 @@ function PollName({ address }: { address: string }) {
   );
 }
 
+/** Far more LPT than there is, in wei: apps ask for the largest number. */
+const UNLIMITED = 10n ** 30n;
+
 const SUPPORT = ["Against", "For", "Abstain"];
 
-/** The proposal in a phrase; an approval alongside a delegation is implied. */
-function summary(actions: ProposalAction[]): React.ReactNode {
-  const main = actions.find((a) => a.kind !== "approve") ?? actions[0];
+/** One action in a phrase. */
+function phrase(main: ProposalAction): React.ReactNode {
   switch (main.kind) {
     case "delegate":
+      // Nothing added from the wallet: it's what is already staked that moves.
+      if (main.amount === 0n) {
+        return <>Move all existing stake to {insightOrchestrator(main.to)}</>;
+      }
       return (
         <>
           Delegate {formatLPT(fromWei(main.amount))} to{" "}
@@ -74,7 +83,30 @@ function summary(actions: ProposalAction[]): React.ReactNode {
     case "withdrawFees":
       return <>Withdraw {formatETH(fromWei(main.amount))} in fees</>;
     case "approve":
-      return <>Approve {formatLPT(fromWei(main.amount))} for delegating</>;
+      return (
+        <>
+          Approve{" "}
+          {main.amount >= UNLIMITED
+            ? "unlimited LPT"
+            : formatLPT(fromWei(main.amount))}{" "}
+          for delegating
+        </>
+      );
+    case "setRewardCaller":
+      return main.caller ? (
+        <>
+          Set the reward caller to <WalletName address={main.caller} />
+        </>
+      ) : (
+        <>Remove the reward caller</>
+      );
+    case "setRates":
+      return (
+        <>
+          Set reward cut to {formatRate(main.rewardCut)}% and fee share to{" "}
+          {formatRate(main.feeShare)}%
+        </>
+      );
     case "treasuryVote":
       return (
         <>
@@ -96,6 +128,16 @@ function summary(actions: ProposalAction[]): React.ReactNode {
         </>
       );
   }
+}
+
+/** Everything the proposal does, so nothing in a batch goes unsaid. */
+function summary(actions: ProposalAction[]): React.ReactNode {
+  return namedActions(actions).map((a, i) => (
+    <Fragment key={i}>
+      {i > 0 && " + "}
+      {phrase(a)}
+    </Fragment>
+  ));
 }
 
 /**
@@ -123,7 +165,8 @@ export function safeInsights(
         external: true,
         title: (
           <>
-            {summary(p.actions)} is waiting in{" "}
+            {summary(p.actions)}{" "}
+            {namedActions(p.actions).length > 1 ? "are" : "is"} waiting in{" "}
             <WalletName address={p.safe} label={label} />
           </>
         ),
