@@ -4,7 +4,10 @@ import {
   encodePacked,
   type Hex,
   maxUint256,
+  pad,
   size,
+  slice,
+  toHex,
 } from "viem";
 
 import { bondingManager } from "@/lib/abis/BondingManager";
@@ -34,6 +37,16 @@ const approve = (amount: bigint) =>
     args: [BM, amount],
   });
 
+const MULTI_SEND_ABI = [
+  {
+    type: "function",
+    name: "multiSend",
+    stateMutability: "payable",
+    inputs: [{ name: "transactions", type: "bytes" }],
+    outputs: [],
+  },
+] as const;
+
 /** Pack calls the way Safe's MultiSend contract expects. */
 function multiSend(calls: { to: string; data: Hex; operation?: 0 | 1 }[]) {
   const packed = concat(
@@ -45,15 +58,7 @@ function multiSend(calls: { to: string; data: Hex; operation?: 0 | 1 }[]) {
     )
   );
   return encodeFunctionData({
-    abi: [
-      {
-        type: "function",
-        name: "multiSend",
-        stateMutability: "payable",
-        inputs: [{ name: "transactions", type: "bytes" }],
-        outputs: [],
-      },
-    ],
+    abi: MULTI_SEND_ABI,
     functionName: "multiSend",
     args: [packed],
   });
@@ -142,6 +147,37 @@ describe("describeProposal", () => {
     expect(
       describeProposal({ to: MULTI_SEND, data, operation: 1 }, contracts)
     ).toEqual([]);
+  });
+
+  it("only reads a batch encoded the standard way", () => {
+    const read = (data: Hex) =>
+      describeProposal({ to: MULTI_SEND, data, operation: 1 }, contracts);
+    const word = (n: number) => pad(toHex(n), { size: 32 });
+    const shown = multiSend([{ to: BM, data: bond(LPT_5K) }]);
+    const run = multiSend([{ to: ORCH, data: "0xdeadbeef" }]);
+    expect(read(shown)).toHaveLength(1);
+    // Two batches, with the offset pointing at the second: that's the one
+    // the contract runs.
+    const body = slice(shown, 36);
+    expect(
+      read(concat(["0x8d80ff0a", word(32 + size(body)), body, slice(run, 36)]))
+    ).toEqual([]);
+    // Data after the batch.
+    expect(read(concat([shown, word(0)]))).toEqual([]);
+  });
+
+  it("says nothing about a batch cut short", () => {
+    // A call that claims more data than the batch holds.
+    const packed = encodePacked(
+      ["uint8", "address", "uint256", "uint256", "bytes"],
+      [0, BM, 0n, BigInt(size(bond(1n)) + 1), bond(1n)]
+    );
+    const data = encodeFunctionData({
+      abi: MULTI_SEND_ABI,
+      functionName: "multiSend",
+      args: [packed],
+    });
+    expect(unpackMultiSend(data)).toBeNull();
   });
 
   it("ignores a direct delegatecall, whatever its calldata", () => {
