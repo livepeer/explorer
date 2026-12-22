@@ -40,6 +40,12 @@ describe("safeInsights", () => {
     ).toMatch(/^Delegate 1\S* LPT to 0xb291\S+ is waiting in /);
   });
 
+  it("says when it's existing stake that moves", () => {
+    expect(title([{ kind: "delegate", to: ORCH, amount: 0n }])).toMatch(
+      /^Move all existing stake to 0xb291\S+ is waiting in /
+    );
+  });
+
   it("says when an approval is for more than is delegated", () => {
     expect(
       title([
