@@ -100,14 +100,15 @@ export type QueuedSetup = {
 /**
  * The setup a queued Safe transaction carries out for `account`: staking to
  * itself, with its rates and reward caller if they're in the same batch.
- * Null if it does anything besides, or any of it twice, so that a batch
- * called a setup is only that.
+ * Null if it does anything besides, any of it twice, or approves more than it
+ * stakes, so that a batch called a setup is only that.
  */
 export function queuedSetup(
   actions: ProposalAction[],
   account: string
 ): QueuedSetup | null {
   let stake: bigint | undefined;
+  let approved = 0n;
   const setup: Omit<QueuedSetup, "amount"> = {};
   const seen = new Set<string>();
   for (const a of actions) {
@@ -119,11 +120,13 @@ export function queuedSetup(
       setup.rates = { cut: a.rewardCut, share: a.feeShare };
     } else if (a.kind === "setRewardCaller" && a.caller) {
       setup.caller = a.caller;
-    } else if (a.kind !== "approve") {
+    } else if (a.kind === "approve") {
+      approved = a.amount;
+    } else {
       return null;
     }
   }
-  return stake == null ? null : { amount: stake, ...setup };
+  return stake == null || approved > stake ? null : { amount: stake, ...setup };
 }
 
 /** What a queued setup would set, to check before signing it. */

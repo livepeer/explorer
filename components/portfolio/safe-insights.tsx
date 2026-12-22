@@ -52,6 +52,9 @@ function PollName({ address }: { address: string }) {
   );
 }
 
+/** Far more LPT than there is, in wei: apps ask for the largest number. */
+const UNLIMITED = 10n ** 30n;
+
 const SUPPORT = ["Against", "For", "Abstain"];
 
 /** One action in a phrase. */
@@ -77,7 +80,15 @@ function phrase(main: ProposalAction): React.ReactNode {
     case "withdrawFees":
       return <>Withdraw {formatETH(fromWei(main.amount))} in fees</>;
     case "approve":
-      return <>Approve {formatLPT(fromWei(main.amount))} for delegating</>;
+      return (
+        <>
+          Approve{" "}
+          {main.amount >= UNLIMITED
+            ? "unlimited LPT"
+            : formatLPT(fromWei(main.amount))}{" "}
+          for delegating
+        </>
+      );
     case "setRewardCaller":
       return main.caller ? (
         <>

@@ -148,8 +148,11 @@ export function useHasSetRates(id: string | undefined, enabled = true) {
     queryKey,
     // Once true it stays true, even while the subgraph is behind a change
     // that was just confirmed.
-    queryFn: async () =>
-      queryClient.getQueryData(queryKey) === true || fetchHasSetRates(id!),
+    // Checked after reading: it can be confirmed meanwhile.
+    queryFn: async () => {
+      const set = await fetchHasSetRates(id!);
+      return set || queryClient.getQueryData(queryKey) === true;
+    },
     enabled: Boolean(id) && enabled,
     staleTime: MINUTE,
   });

@@ -182,5 +182,9 @@ describe("queuedSetup", () => {
     ).toBeNull();
     expect(queuedSetup([moved, rates], ME)).toBeNull();
     expect(queuedSetup([rates, caller], ME)).toBeNull();
+    // More approved than staked would be left over.
+    expect(
+      queuedSetup([{ ...approve, amount: LPT + 1n }, stake, rates], ME)
+    ).toBeNull();
   });
 });

@@ -250,9 +250,15 @@ export function onlyKnownPolls<T extends { actions: ProposalAction[] }>(
   );
 }
 
-/** What to name: an approval that comes with a delegation is part of it. */
+/**
+ * What to name: an approval that comes with a delegation is part of it,
+ * unless it's for more, which would be left over afterwards.
+ */
 export function namedActions(actions: ProposalAction[]): ProposalAction[] {
-  return actions.some((a) => a.kind === "delegate")
-    ? actions.filter((a) => a.kind !== "approve")
-    : actions;
+  if (!actions.some((a) => a.kind === "delegate")) return actions;
+  const delegated = actions.reduce(
+    (sum, a) => (a.kind === "delegate" ? sum + a.amount : sum),
+    0n
+  );
+  return actions.filter((a) => a.kind !== "approve" || a.amount > delegated);
 }
