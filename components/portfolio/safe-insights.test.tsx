@@ -53,6 +53,16 @@ describe("safeInsights", () => {
     ).not.toContain("Set up");
   });
 
+  it("says when it's existing stake that moves", () => {
+    // As the first of a setup signed one step at a time, too.
+    expect(title([{ kind: "delegate", to: SAFE, amount: 0n }])).toMatch(
+      /^Move all existing stake to 0x1111\S+ is waiting in /
+    );
+    expect(title([{ kind: "delegate", to: ORCH, amount: 0n }])).toMatch(
+      /^Move all existing stake to 0xb291\S+ is waiting in /
+    );
+  });
+
   it("says when an approval is for more than is delegated", () => {
     expect(
       title([

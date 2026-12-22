@@ -61,6 +61,10 @@ const SUPPORT = ["Against", "For", "Abstain"];
 function phrase(main: ProposalAction): React.ReactNode {
   switch (main.kind) {
     case "delegate":
+      // Nothing added from the wallet: it's what is already staked that moves.
+      if (main.amount === 0n) {
+        return <>Move all existing stake to {insightOrchestrator(main.to)}</>;
+      }
       return (
         <>
           Delegate {formatLPT(fromWei(main.amount))} to{" "}
