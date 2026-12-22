@@ -12,6 +12,8 @@ const CALLER = "0xd42228ef52a418eb1444c106dd3b253700d4c53b";
 const mockRefetch = jest.fn();
 const mockRefresh = jest.fn();
 let mockProposals: SafeProposal[] = [];
+let mockRates: bigint[] | undefined;
+const mockReads: Record<string, object> = {};
 
 // viem needs TextEncoder, which jsdom doesn't have.
 jest.mock("viem", () => {
@@ -21,11 +23,16 @@ jest.mock("viem", () => {
 });
 jest.mock("wagmi", () => ({
   useConfig: () => ({}),
-  useReadContract: () => ({
-    data: "0x2f59000000000000000000000000000000000001",
-    isError: false,
-    refetch: mockRefetch,
-  }),
+  useReadContract: (read: { functionName: string; query: object }) => {
+    mockReads[read.functionName] = read.query;
+    return read.functionName === "getTranscoder"
+      ? { data: mockRates, refetch: jest.fn() }
+      : {
+          data: "0x2f59000000000000000000000000000000000001",
+          isError: false,
+          refetch: mockRefetch,
+        };
+  },
 }));
 jest.mock("wagmi/actions", () => ({
   getBlockNumber: () => Promise.resolve(5n),
@@ -75,6 +82,26 @@ const page = () => (
     orchestrator={{ id: ID, rewardCut: 10, feeShare: 50 } as OrchestratorDetail}
   />
 );
+
+describe("ManageOrchestrator", () => {
+  it("shows the rates on-chain, or the page's until they load", () => {
+    mockProposals = [];
+    mockRates = undefined;
+    const { container, rerender } = render(page());
+    expect(container.textContent).toContain("10.0% · 50.0%");
+    mockRates = [0n, 125_000n, 400_000n];
+    rerender(page());
+    expect(container.textContent).toContain("12.5% · 40.0%");
+    mockRates = undefined;
+  });
+
+  it("keeps reading both, for a change confirmed once its dialog closed", () => {
+    render(page());
+    for (const read of ["transcoderToRewardCaller", "getTranscoder"]) {
+      expect(mockReads[read]).toMatchObject({ refetchInterval: 15_000 });
+    }
+  });
+});
 
 describe("ManageOrchestrator, with changes queued in its Safe", () => {
   beforeEach(() => jest.clearAllMocks());

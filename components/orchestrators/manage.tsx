@@ -93,18 +93,33 @@ export function ManageOrchestrator({
   const { open } = useStaking();
   const bm = useProtocolContract("BondingManager");
   const mine = inPortfolio(o.id);
+  // Kept current: a change can confirm after its dialog is closed, or be
+  // made in another app.
+  const setting = {
+    address: bm,
+    abi: bondingManager,
+    args: [o.id as `0x${string}`],
+    chainId: L2_CHAIN.id,
+    query: {
+      enabled: Boolean(bm && mine),
+      refetchInterval: 15_000,
+      refetchOnWindowFocus: true,
+    },
+  } as const;
   const {
     data: caller,
     isError,
     refetch,
   } = useReadContract({
-    address: bm,
-    abi: bondingManager,
+    ...setting,
     functionName: "transcoderToRewardCaller",
-    args: [o.id as `0x${string}`],
-    chainId: L2_CHAIN.id,
-    query: { enabled: Boolean(bm && mine), refetchOnWindowFocus: true },
   });
+  const { data: onChain, refetch: refetchRates } = useReadContract({
+    ...setting,
+    functionName: "getTranscoder",
+  });
+  const rewardCut = onChain ? Number(onChain[1]) / 10_000 : o.rewardCut;
+  const feeShare = onChain ? Number(onChain[2]) / 10_000 : o.feeShare;
   const proposals = useSafeProposals(mine ? [o.id] : []);
   // A queued change that's gone was executed (or rejected), usually long
   // after its dialog closed, so what's shown here is read again.
@@ -121,7 +136,8 @@ export function ManageOrchestrator({
     lastQueued.current = queued;
     if (!left) return;
     refetch();
-    // The rates come from the subgraph, which trails the chain.
+    refetchRates();
+    // The rest of the page comes from the subgraph, which trails the chain.
     getBlockNumber(config, { chainId: L2_CHAIN.id })
       .catch(() => undefined)
       .then((block) =>
@@ -223,7 +239,7 @@ export function ManageOrchestrator({
               Reward cut · Fee share
             </span>
             <span className="text-ui-body tabular-nums">
-              {o.rewardCut.toFixed(1)}% · {o.feeShare.toFixed(1)}%
+              {rewardCut.toFixed(1)}% · {feeShare.toFixed(1)}%
             </span>
             {pendingFor(proposals, "setRates").map(({ proposal, action }) => (
               <PendingChange key={proposal.id} proposal={proposal}>
