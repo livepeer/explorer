@@ -328,10 +328,11 @@ export function useGovernanceParticipation(
   });
 }
 
-export function useGovernance() {
+export function useGovernance({ enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: ["governance"],
     queryFn: fetchGovernance,
+    enabled,
     staleTime: 5 * MINUTE,
     // The nav count stays mounted: pick up votes that open during a visit.
     refetchInterval: 5 * MINUTE,

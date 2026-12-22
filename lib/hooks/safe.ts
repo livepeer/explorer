@@ -4,6 +4,8 @@ import { useQueries } from "@tanstack/react-query";
 import { useAccount, useReadContract, useReadContracts } from "wagmi";
 
 import { L2_CHAIN } from "@/lib/config";
+import { useGovernance } from "@/lib/hooks/queries";
+import { onlyKnownPolls } from "@/lib/safe/proposals";
 import { fetchSafeProposals, type SafeProposal } from "@/lib/safe/queue";
 import { useProtocolContract } from "@/lib/staking/contracts";
 
@@ -97,5 +99,11 @@ export function useSafeProposals(addresses: string[]): SafeProposal[] {
       retry: false,
     })),
   });
-  return results.flatMap((r) => r.data ?? []);
+  const proposals = results.flatMap((r) => r.data ?? []);
+  const { data: governance } = useGovernance({
+    enabled: proposals.some((p) =>
+      p.actions.some((a) => a.kind === "pollVote")
+    ),
+  });
+  return onlyKnownPolls(proposals, governance?.polls);
 }

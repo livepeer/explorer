@@ -1,5 +1,6 @@
 import {
   decodeFunctionData,
+  encodeFunctionData,
   type Hex,
   hexToBigInt,
   hexToNumber,
@@ -32,7 +33,8 @@ export type ProposalAction =
 /** Safe's operation: 0 is a CALL, 1 a DELEGATECALL. */
 export type Operation = 0 | 1;
 
-type Call = { to: string; data: Hex; operation: Operation };
+/** `value` is the ETH sent with it, in wei. */
+type Call = { to: string; data: Hex; operation: Operation; value: bigint };
 
 /** Known contracts; a call to an address we can't confirm is left out. */
 export type LivepeerContracts = {
@@ -42,6 +44,15 @@ export type LivepeerContracts = {
 };
 
 const MULTI_SEND = "0x8d80ff0a"; // multiSend(bytes)
+const MULTI_SEND_ABI = [
+  {
+    type: "function",
+    name: "multiSend",
+    stateMutability: "payable",
+    inputs: [{ name: "transactions", type: "bytes" }],
+    outputs: [],
+  },
+] as const;
 
 /**
  * Safe's canonical MultiSend and MultiSendCallOnly deployments on Arbitrum
@@ -61,14 +72,16 @@ const MULTI_SEND_CONTRACTS = [
 /**
  * Unpack a Safe MultiSend batch: each call is packed as operation (1 byte),
  * to (20), value (32), data length (32) and data. Returns null if the data
- * isn't a well-formed batch.
+ * isn't a well-formed batch, encoded the standard way: anything else could
+ * be read differently here than by the contract that runs it.
  */
 export function unpackMultiSend(data: Hex): Call[] | null {
   if (!data.startsWith(MULTI_SEND)) return null;
   try {
-    // multiSend(bytes): selector, offset, length, then the packed calls.
-    const len = hexToNumber(slice(data, 36, 68));
-    const packed = slice(data, 68, 68 + len);
+    const { args } = decodeFunctionData({ abi: MULTI_SEND_ABI, data });
+    const standard = encodeFunctionData({ abi: MULTI_SEND_ABI, args });
+    if (standard !== data.toLowerCase()) return null;
+    const packed = args[0];
     const calls: Call[] = [];
     let i = 0;
     const size = (packed.length - 2) / 2;
@@ -76,9 +89,11 @@ export function unpackMultiSend(data: Hex): Call[] | null {
       const operation = hexToNumber(slice(packed, i, i + 1));
       if (operation !== 0 && operation !== 1) return null;
       const to = slice(packed, i + 1, i + 21);
+      const value = hexToBigInt(slice(packed, i + 21, i + 53));
       const n = Number(hexToBigInt(slice(packed, i + 53, i + 85)));
+      if (i + 85 + n > size) return null;
       const callData = n ? slice(packed, i + 85, i + 85 + n) : "0x";
-      calls.push({ to, data: callData, operation });
+      calls.push({ to, data: callData, operation, value });
       i += 85 + n;
     }
     return calls;
@@ -91,11 +106,14 @@ export function unpackMultiSend(data: Hex): Call[] | null {
 const same = (a: string, b?: string) =>
   b != null && isAddressEqual(a as Hex, b as Hex);
 
-/** One call, if it's a Livepeer action from the Safe. */
+/** One call, if it's a Livepeer action from `safe`. */
 export function describeCall(
-  { to, data }: Call,
-  contracts: LivepeerContracts
+  { to, data, value }: Call,
+  contracts: LivepeerContracts,
+  safe: string
 ): ProposalAction | null {
+  // No Livepeer action sends ETH.
+  if (value !== 0n) return null;
   const tryDecode = <A extends readonly unknown[]>(abi: A) => {
     try {
       return decodeFunctionData({ abi: abi as never, data }) as {
@@ -136,7 +154,10 @@ export function describeCall(
       case "withdrawStake":
         return { kind: "withdrawStake", lockId: a[0] as bigint };
       case "withdrawFees":
-        return { kind: "withdrawFees", amount: a[1] as bigint };
+        // Fees can be sent to anyone, which the description wouldn't say.
+        return same(a[0] as string, safe)
+          ? { kind: "withdrawFees", amount: a[1] as bigint }
+          : null;
       case "setRewardCaller": {
         const caller = (a[0] as string).toLowerCase();
         return caller === zeroAddress
@@ -175,7 +196,8 @@ export function describeCall(
     };
   }
 
-  // Polls are separate contracts, so only the call shape identifies them.
+  // Polls are separate contracts, so only the call shape identifies them
+  // here; `onlyKnownPolls` checks the address.
   const pollVote = tryDecode(poll);
   if (pollVote?.functionName === "vote") {
     return {
@@ -197,8 +219,10 @@ const isMultiSend = (to: string) =>
  */
 export function describeProposal(
   call: Call,
-  contracts: LivepeerContracts
+  contracts: LivepeerContracts,
+  safe: string
 ): ProposalAction[] {
+  if (call.value !== 0n) return [];
   const batch = unpackMultiSend(call.data);
   // A batch only when the Safe delegatecalls a real MultiSend; any other
   // delegatecall runs someone else's code as the Safe.
@@ -207,6 +231,28 @@ export function describeProposal(
   const calls = batch ?? [call];
   // Every action is a plain CALL from the Safe, not code it runs as itself.
   if (calls.some((c) => c.operation !== 0)) return [];
-  const actions = calls.map((c) => describeCall(c, contracts));
+  const actions = calls.map((c) => describeCall(c, contracts, safe));
   return actions.every(Boolean) ? (actions as ProposalAction[]) : [];
+}
+
+/**
+ * The proposals whose votes are all in real polls. Anyone can deploy a
+ * contract with the same `vote` function, so a poll that isn't in `polls`
+ * (or can't be checked yet) isn't called one.
+ */
+export function onlyKnownPolls<T extends { actions: ProposalAction[] }>(
+  proposals: T[],
+  polls: { id: string }[] | undefined
+): T[] {
+  const known = new Set(polls?.map((p) => p.id.toLowerCase()));
+  return proposals.filter((p) =>
+    p.actions.every((a) => a.kind !== "pollVote" || known.has(a.poll))
+  );
+}
+
+/** What to name: an approval that comes with a delegation is part of it. */
+export function namedActions(actions: ProposalAction[]): ProposalAction[] {
+  return actions.some((a) => a.kind === "delegate")
+    ? actions.filter((a) => a.kind !== "approve")
+    : actions;
 }

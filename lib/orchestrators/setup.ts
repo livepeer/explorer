@@ -1,3 +1,7 @@
+import { formatLPT, fromWei } from "@/lib/format";
+import { formatRate } from "@/lib/orchestrators/manage";
+import type { ProposalAction } from "@/lib/safe/proposals";
+
 /**
  * Becoming an orchestrator: staking to yourself, setting what you keep, and
  * choosing who calls reward. What's left to sign is worked out from the
@@ -71,3 +75,53 @@ export function activeSetEntry({
         [...stakes].sort((a, b) => b - a)[size - 1];
   return { enters: total > threshold, threshold };
 }
+
+export type QueuedSetup = {
+  /** LPT staked, in wei. */
+  amount: bigint;
+  rates?: { cut: number; share: number };
+  caller?: string;
+};
+
+/**
+ * The setup a queued Safe transaction carries out for `account`: staking to
+ * itself, with its rates and reward caller if they're in the same batch.
+ * Null if it does anything besides, or any of it twice, so that a batch
+ * called a setup is only that.
+ */
+export function queuedSetup(
+  actions: ProposalAction[],
+  account: string
+): QueuedSetup | null {
+  let stake: bigint | undefined;
+  const setup: Omit<QueuedSetup, "amount"> = {};
+  const seen = new Set<string>();
+  for (const a of actions) {
+    if (seen.has(a.kind)) return null;
+    seen.add(a.kind);
+    if (a.kind === "delegate" && a.to === account.toLowerCase()) {
+      stake = a.amount;
+    } else if (a.kind === "setRates") {
+      setup.rates = { cut: a.rewardCut, share: a.feeShare };
+    } else if (a.kind === "setRewardCaller" && a.caller) {
+      setup.caller = a.caller;
+    } else if (a.kind !== "approve") {
+      return null;
+    }
+  }
+  return stake == null ? null : { amount: stake, ...setup };
+}
+
+/** What a queued setup would set, to check before signing it. */
+export const setupTerms = (
+  { amount, rates, caller }: QueuedSetup,
+  formatAddress: (address: string) => string
+) =>
+  [
+    `${formatLPT(fromWei(amount))} staked`,
+    rates && `${formatRate(rates.cut)}% reward cut`,
+    rates && `${formatRate(rates.share)}% fee share`,
+    caller && `reward caller ${formatAddress(caller)}`,
+  ]
+    .filter(Boolean)
+    .join(", ");

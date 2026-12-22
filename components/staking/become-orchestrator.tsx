@@ -63,8 +63,10 @@ import {
 import {
   activeSetEntry,
   hasRates,
+  queuedSetup,
   type SetupStep,
   setupSteps,
+  setupTerms,
 } from "@/lib/orchestrators/setup";
 import { safeTxUrl } from "@/lib/safe/queue";
 import { imitatedWallet, imitationMessage } from "@/lib/staking/authorization";
@@ -212,9 +214,12 @@ export function BecomeOrchestrator({
   const { accounts } = usePortfolioAccounts();
   const isSafe = useIsSafe(signer);
   const safeApp = connector?.id === "safe";
-  const queued = useSafeProposals(isSafe ? [signer] : []).find((p) =>
-    p.actions.some((a) => a.kind === "delegate" && a.to === signer)
-  );
+  const queued = useSafeProposals(isSafe ? [signer] : [])
+    .map((proposal) => ({
+      proposal,
+      setup: queuedSetup(proposal.actions, signer),
+    }))
+    .find((q) => q.setup);
 
   const [amount, setAmount] = useState("");
   const [typedCut, setTypedCut] = useState<string | null>(null);
@@ -804,11 +809,17 @@ export function BecomeOrchestrator({
         {/* Before anything is filled in, and again where it's signed. */}
         {(at === 0 || shownScreen === "review") && (
           <>
-            {queued && (
+            {queued?.setup && (
               <Notice tone="warning">
-                A setup is already waiting in your Safe.{" "}
-                <GuideLink href={safeTxUrl(queued.safe, queued.id)}>
-                  Sign that one
+                A setup is already waiting in your Safe:{" "}
+                <span className="break-words">
+                  {setupTerms(queued.setup, (address) => address)}
+                </span>
+                . If that&apos;s right,{" "}
+                <GuideLink
+                  href={safeTxUrl(queued.proposal.safe, queued.proposal.id)}
+                >
+                  sign that one
                 </GuideLink>{" "}
                 instead of sending another.
               </Notice>

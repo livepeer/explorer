@@ -1,9 +1,11 @@
 import {
   activeSetEntry,
   hasRates,
+  queuedSetup,
   type SetupState,
   type SetupStep,
   setupSteps,
+  setupTerms,
 } from "./setup";
 
 const fresh: SetupState = {
@@ -104,5 +106,47 @@ describe("activeSetEntry", () => {
     expect(
       activeSetEntry({ stakes: [50, 10, 40, 5], size: 3, total: 7 })
     ).toEqual({ enters: false, threshold: 10 });
+  });
+});
+
+describe("queuedSetup", () => {
+  const ME = "0x1111111111111111111111111111111111111111";
+  const OTHER = "0xb29178bd5e0da702ab69129048af7b9fcf222026";
+  const LPT = 10n ** 18n;
+  const approve = { kind: "approve", amount: LPT } as const;
+  const stake = { kind: "delegate", to: ME, amount: LPT } as const;
+  const rates = {
+    kind: "setRates",
+    rewardCut: 100_000,
+    feeShare: 500_000,
+  } as const;
+  const caller = { kind: "setRewardCaller", caller: OTHER } as const;
+
+  it("reads a setup and what it would set", () => {
+    const setup = queuedSetup([approve, stake, rates, caller], ME)!;
+    expect(setup).toEqual({
+      amount: LPT,
+      rates: { cut: 100_000, share: 500_000 },
+      caller: OTHER,
+    });
+    expect(setupTerms(setup, (a) => a)).toMatch(
+      new RegExp(
+        `^1\\S* LPT staked, 10% reward cut, 50% fee share, reward caller ${OTHER}$`
+      )
+    );
+    // Signed a step at a time, the stake is queued on its own.
+    expect(queuedSetup([approve, stake], ME)).toEqual({ amount: LPT });
+  });
+
+  it("isn't one if it does anything else", () => {
+    const withdraw = { kind: "withdrawFees", amount: 5n } as const;
+    const moved = { kind: "delegate", to: OTHER, amount: 0n } as const;
+    expect(queuedSetup([stake, rates, withdraw], ME)).toBeNull();
+    expect(queuedSetup([stake, rates, moved], ME)).toBeNull();
+    expect(
+      queuedSetup([stake, rates, { ...rates, rewardCut: 1_000_000 }], ME)
+    ).toBeNull();
+    expect(queuedSetup([moved, rates], ME)).toBeNull();
+    expect(queuedSetup([rates, caller], ME)).toBeNull();
   });
 });

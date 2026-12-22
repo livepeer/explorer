@@ -55,7 +55,12 @@ describe("fetchSafeProposals", () => {
           return json({ next: null, results: [tx("bond", "Custom")] }) as never;
         if (url === `${GATEWAY}/transactions/bond`)
           return json({
-            txData: { to: { value: BM }, hexData: bond, operation: 0 },
+            txData: {
+              to: { value: BM },
+              hexData: bond,
+              operation: 0,
+              value: "0",
+            },
           }) as never;
         throw new Error(`unexpected fetch ${url}`);
       });
