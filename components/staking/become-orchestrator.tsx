@@ -225,6 +225,9 @@ export function BecomeOrchestrator({
   const [done, setDone] = useState<ReadonlySet<SetupStep>>(new Set());
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // From the press of the button, so nothing changes or is sent twice
+  // during the checks before the wallet is asked.
+  const [submitting, setSubmitting] = useState(false);
 
   /* ── What the chain says ─────────────────────────────────────────────── */
 
@@ -475,7 +478,7 @@ export function BecomeOrchestrator({
     caller: callerTx,
   };
   const list = Object.values(txs);
-  const busy = list.some((t) => t.busy);
+  const busy = submitting || list.some((t) => t.busy);
   const stage = list.find((t) => t.stage)?.stage;
   const proposal = list.find((t) => t.proposed);
   const reverted = list.some((t) => t.reverted);
@@ -1010,6 +1013,7 @@ export function BecomeOrchestrator({
             disabled={!canRun || busy}
             onClick={async () => {
               setError(null);
+              setSubmitting(true);
               try {
                 await run(next!);
               } catch (e) {
@@ -1018,6 +1022,8 @@ export function BecomeOrchestrator({
                   safeApp ? "become_orchestrator" : STEP_ACTION[next!],
                   e
                 );
+              } finally {
+                setSubmitting(false);
               }
             }}
           >

@@ -777,8 +777,7 @@ export default function OrchestratorsPage() {
         <OrchestratorTable />
       </Suspense>
       {offersSetup && (
-        <p className="mt-6 text-ui-body text-muted-foreground lg:hidden">
-          Run a node?{" "}
+        <p className="mt-6 text-ui-body lg:hidden">
           <button
             type="button"
             onClick={becomeOne}
