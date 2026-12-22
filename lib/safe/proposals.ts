@@ -1,5 +1,6 @@
 import {
   decodeFunctionData,
+  encodeFunctionData,
   type Hex,
   hexToBigInt,
   hexToNumber,
@@ -37,6 +38,15 @@ export type LivepeerContracts = {
 };
 
 const MULTI_SEND = "0x8d80ff0a"; // multiSend(bytes)
+const MULTI_SEND_ABI = [
+  {
+    type: "function",
+    name: "multiSend",
+    stateMutability: "payable",
+    inputs: [{ name: "transactions", type: "bytes" }],
+    outputs: [],
+  },
+] as const;
 
 /**
  * Safe's canonical MultiSend and MultiSendCallOnly deployments on Arbitrum
@@ -56,14 +66,16 @@ const MULTI_SEND_CONTRACTS = [
 /**
  * Unpack a Safe MultiSend batch: each call is packed as operation (1 byte),
  * to (20), value (32), data length (32) and data. Returns null if the data
- * isn't a well-formed batch.
+ * isn't a well-formed batch, encoded the standard way: anything else could
+ * be read differently here than by the contract that runs it.
  */
 export function unpackMultiSend(data: Hex): Call[] | null {
   if (!data.startsWith(MULTI_SEND)) return null;
   try {
-    // multiSend(bytes): selector, offset, length, then the packed calls.
-    const len = hexToNumber(slice(data, 36, 68));
-    const packed = slice(data, 68, 68 + len);
+    const { args } = decodeFunctionData({ abi: MULTI_SEND_ABI, data });
+    const standard = encodeFunctionData({ abi: MULTI_SEND_ABI, args });
+    if (standard !== data.toLowerCase()) return null;
+    const packed = args[0];
     const calls: Call[] = [];
     let i = 0;
     const size = (packed.length - 2) / 2;
@@ -72,6 +84,7 @@ export function unpackMultiSend(data: Hex): Call[] | null {
       if (operation !== 0 && operation !== 1) return null;
       const to = slice(packed, i + 1, i + 21);
       const n = Number(hexToBigInt(slice(packed, i + 53, i + 85)));
+      if (i + 85 + n > size) return null;
       const callData = n ? slice(packed, i + 85, i + 85 + n) : "0x";
       calls.push({ to, data: callData, operation });
       i += 85 + n;
