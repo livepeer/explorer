@@ -51,7 +51,12 @@ import {
   useAddressInput,
 } from "@/lib/hooks/address-input";
 import { LIVE_READ, refetchUntil } from "@/lib/hooks/live-read";
-import { useOrchestrators, useProtocol } from "@/lib/hooks/queries";
+import {
+  useHasSetRates,
+  useNextActiveSet,
+  useOrchestrators,
+  useProtocol,
+} from "@/lib/hooks/queries";
 import { safeAppUrl, useIsSafe, useSafeProposals } from "@/lib/hooks/safe";
 import { usePortfolioAccounts } from "@/lib/hooks/watchlist";
 import {
@@ -62,7 +67,6 @@ import {
 } from "@/lib/orchestrators/manage";
 import {
   activeSetEntry,
-  hasRates,
   queuedSetup,
   type SetupStep,
   setupSteps,
@@ -312,8 +316,16 @@ export function BecomeOrchestrator({
   const l1Wallets = useMemo(() => [signer], [signer]);
   const onEthereum = useL1Lpt(l1Wallets).get(signer) ?? 0;
 
+  const { data: nextSet } = useNextActiveSet();
+  // Only worth asking about zeros. If it can't be read they're taken as
+  // never set, and setting them again does no harm.
+  const zeroRates = transcoder?.[1] === 0n && transcoder[2] === 0n;
+  const setBefore = useHasSetRates(signer, zeroRates);
+  const ratesSet = transcoder != null && (!zeroRates || !!setBefore.data);
+
   const loaded =
     reads != null &&
+    (!zeroRates || !setBefore.isLoading) &&
     balanceWei != null &&
     allowance != null &&
     isSafe !== undefined &&
@@ -340,7 +352,7 @@ export function BecomeOrchestrator({
   };
   // Rates kept from an earlier time as an orchestrator are a start; a wallet
   // that never set any has to choose, instead of passing over two zeros.
-  const shown = (rate: number) => (hasRates(ratesNow) ? formatRate(rate) : "");
+  const shown = (rate: number) => (ratesSet ? formatRate(rate) : "");
   const cutValue = typedCut ?? shown(ratesNow.cut);
   const shareValue = typedShare ?? shown(ratesNow.share);
   const rates = { cut: parseRate(cutValue), share: parseRate(shareValue) };
@@ -372,6 +384,7 @@ export function BecomeOrchestrator({
     allowance: allowance ?? 0n,
     rates,
     ratesNow,
+    ratesSet,
     caller: callerEntered,
     done,
   });
@@ -412,18 +425,23 @@ export function BecomeOrchestrator({
   const settling = { doing: "Moving your stake", verb: "move it" };
   const fromName = fromEns ?? (from ? shortAddress(from) : "");
 
-  const others = (orchestrators ?? []).filter((o) => o.id !== signer);
   const total =
     // Stake others have already delegated to this wallet, and its own.
     fromWei(delegator?.[3] ?? 0n) + (staking ? moved + Number(amount || 0) : 0);
-  const entry =
-    poolSize != null && orchestrators
+  // Null until it's known: never taken for an active set with room.
+  const entryNow =
+    loaded && poolSize != null && nextSet
       ? activeSetEntry({
-          stakes: others.map((o) => o.totalStake),
+          others: nextSet.filter((o) => o.id !== signer),
           size: Number(poolSize),
           total,
+          moving: staking && from ? { from, amount: moved } : undefined,
         })
       : null;
+  // As it was when moved stake was signed for: the subgraph takes a while to
+  // take it off the orchestrator it left.
+  const [entryMoved, setEntryMoved] = useState<typeof entryNow>(null);
+  const entry = (done.has("stake") && entryMoved) || entryNow;
 
   const enough = amountWei > 0n || moved > 0;
   const canRun =
@@ -575,6 +593,7 @@ export function BecomeOrchestrator({
       }
     }
     const all = calls();
+    if (step === "stake" && from) setEntryMoved(entryNow);
     if (safeApp) {
       await stakeTx.sendBatch(
         steps
@@ -626,7 +645,7 @@ export function BecomeOrchestrator({
   }
 
   // Set up before this was opened: its settings are on its own page.
-  if (loaded && registered && !started && hasRates(ratesNow)) {
+  if (loaded && registered && !started && ratesSet) {
     return (
       <>
         <DialogHeader>
@@ -689,9 +708,13 @@ export function BecomeOrchestrator({
                 ? "It's in the active set now."
                 : entry?.enters
                 ? `It joins the active set when the next round starts${nextRound}. Have your node and reward calls running by then.`
-                : `It joins the active set once its total stake passes about ${formatLPT(
-                    entry?.threshold ?? 0
-                  )}. LPT delegated from other wallets counts.`}
+                : entry
+                ? `It joins the active set once its total stake passes about ${formatLPT(
+                    entry.threshold
+                  )}. LPT delegated from other wallets counts.`
+                : `It joins the active set once its total stake is among the ${Number(
+                    poolSize
+                  )} largest. LPT delegated from other wallets counts.`}
             </p>
             <GuideLink href={ORCHESTRATOR_GUIDE}>Set up your node</GuideLink>
             {hash && (

@@ -32,7 +32,12 @@ import { trackEvent } from "@/lib/analytics";
 import { cn } from "@/lib/cn";
 import { L2_CHAIN, PROTOCOL_CONTRACTS } from "@/lib/config";
 import { formatETH, formatLPT, formatNumber, shortAddress } from "@/lib/format";
-import { useOrchestrators, usePrices, useProtocol } from "@/lib/hooks/queries";
+import {
+  useHasSetRates,
+  useOrchestrators,
+  usePrices,
+  useProtocol,
+} from "@/lib/hooks/queries";
 import { getCompromisedOrchestrator } from "@/lib/orchestrators/compromised";
 import {
   countedFeeShare,
@@ -737,13 +742,16 @@ function useOffersSetup() {
     ],
     query: { enabled: Boolean(address) },
   });
+  const [registered, info] = data ?? [];
+  const rated =
+    info && hasRates({ cut: Number(info[1]), share: Number(info[2]) });
+  // Zeros can be chosen or never set; only a past change tells which.
+  const setBefore = useHasSetRates(address, Boolean(registered && !rated));
   if (!address || isError) return true;
   // Nothing until it's known, so it never shows and then goes.
   if (!data) return false;
-  const [registered, info] = data;
-  return !(
-    registered && hasRates({ cut: Number(info[1]), share: Number(info[2]) })
-  );
+  if (!registered) return true;
+  return !rated && setBefore.data === false;
 }
 
 export default function OrchestratorsPage() {

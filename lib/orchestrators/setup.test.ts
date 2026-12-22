@@ -14,6 +14,7 @@ const fresh: SetupState = {
   allowance: 0n,
   rates: { cut: 100_000, share: 50_000 },
   ratesNow: { cut: 0, share: 0 },
+  ratesSet: false,
   caller: true,
   done: new Set(),
 };
@@ -61,11 +62,9 @@ describe("setupSteps", () => {
   });
 
   it("leaves rates alone when a returning orchestrator keeps them", () => {
-    expect(left({ ratesNow: { cut: 100_000, share: 50_000 } })).toEqual([
-      "approve",
-      "stake",
-      "caller",
-    ]);
+    expect(
+      left({ ratesSet: true, ratesNow: { cut: 100_000, share: 50_000 } })
+    ).toEqual(["approve", "stake", "caller"]);
   });
 
   it("counts rates not chosen yet as still to set", () => {
@@ -87,25 +86,53 @@ describe("hasRates", () => {
   });
 });
 
+describe("setupSteps, with rates of zero", () => {
+  const zeros = {
+    registered: true,
+    caller: false,
+    rates: { cut: 0, share: 0 },
+  };
+
+  it("sets them the first time, so the setup counts as finished", () => {
+    expect(left(zeros)).toEqual(["rates"]);
+    expect(left({ ...zeros, done: done("rates") })).toEqual([]);
+  });
+
+  it("leaves them alone once they've been set", () => {
+    expect(left({ ...zeros, ratesSet: true })).toEqual([]);
+  });
+});
+
 describe("activeSetEntry", () => {
+  const set = (...stakes: number[]) =>
+    stakes.map((stake, i) => ({ id: `o${i}`, stake }));
+
   it("lets anyone with stake in while there's room", () => {
-    expect(activeSetEntry({ stakes: [50, 40], size: 3, total: 1 })).toEqual({
+    expect(activeSetEntry({ others: set(50, 40), size: 3, total: 1 })).toEqual({
       enters: true,
       threshold: 0,
     });
   });
 
   it("takes more than the smallest member once full", () => {
-    const set = { stakes: [50, 10, 40], size: 3 };
-    expect(activeSetEntry({ ...set, total: 10 }).enters).toBe(false);
-    expect(activeSetEntry({ ...set, total: 10.1 }).enters).toBe(true);
-    expect(activeSetEntry({ ...set, total: 10 }).threshold).toBe(10);
+    const full = { others: set(50, 10, 40), size: 3 };
+    expect(activeSetEntry({ ...full, total: 10 }).enters).toBe(false);
+    expect(activeSetEntry({ ...full, total: 10.1 }).enters).toBe(true);
+    expect(activeSetEntry({ ...full, total: 10 }).threshold).toBe(10);
   });
 
   it("measures against the last place, if more are listed than fit", () => {
     expect(
-      activeSetEntry({ stakes: [50, 10, 40, 5], size: 3, total: 7 })
+      activeSetEntry({ others: set(50, 10, 40, 5), size: 3, total: 7 })
     ).toEqual({ enters: false, threshold: 10 });
+  });
+
+  it("takes moving stake off the orchestrator it leaves", () => {
+    const full = { others: set(5000, 1000), size: 2, total: 600 };
+    expect(activeSetEntry(full).enters).toBe(false);
+    expect(
+      activeSetEntry({ ...full, moving: { from: "o1", amount: 600 } })
+    ).toEqual({ enters: true, threshold: 400 });
   });
 });
 

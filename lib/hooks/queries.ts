@@ -30,7 +30,9 @@ import {
   fetchGatewayEvents,
   fetchGovernance,
   fetchGovernanceHistory,
+  fetchHasSetRates,
   fetchMintedSince,
+  fetchNextActiveSet,
   fetchOrchestrator,
   fetchOrchestrators,
   fetchOrchestratorUpdates,
@@ -114,6 +116,29 @@ export function useOrchestrators() {
     queryFn: () => fetchOrchestrators(protocol!),
     enabled: Boolean(protocol),
     staleTime: 5 * MINUTE,
+  });
+}
+
+/** The active set as it stands for the next round; see the query. */
+export function useNextActiveSet() {
+  const { data: protocol } = useProtocol();
+  const round = protocol?.currentRound;
+  return useQuery({
+    // Under "orchestrators", so it's read again whenever they are.
+    queryKey: ["orchestrators", "next", round],
+    queryFn: () => fetchNextActiveSet(round!),
+    enabled: round != null,
+    staleTime: MINUTE,
+  });
+}
+
+/** Whether `id` has ever set its rates, zeros included. */
+export function useHasSetRates(id: string | undefined, enabled = true) {
+  return useQuery({
+    queryKey: ["orchestrators", "has-set-rates", id?.toLowerCase()],
+    queryFn: () => fetchHasSetRates(id!),
+    enabled: Boolean(id) && enabled,
+    staleTime: MINUTE,
   });
 }
 
