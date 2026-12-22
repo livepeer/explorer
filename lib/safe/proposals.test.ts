@@ -290,5 +290,15 @@ describe("namedActions", () => {
       undelegation,
     ]);
     expect(namedActions([approval])).toEqual([approval]);
+    const none = { kind: "approve", amount: 0n } as const;
+    expect(namedActions([none])).toEqual([none]);
+  });
+
+  it("names an approval for more than is delegated", () => {
+    const unlimited = { kind: "approve", amount: maxUint256 } as const;
+    expect(namedActions([unlimited, delegation])).toEqual([
+      unlimited,
+      delegation,
+    ]);
   });
 });

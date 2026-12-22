@@ -40,6 +40,15 @@ describe("safeInsights", () => {
     ).toMatch(/^Delegate 1\S* LPT to 0xb291\S+ is waiting in /);
   });
 
+  it("says when an approval is for more than is delegated", () => {
+    expect(
+      title([
+        { kind: "approve", amount: 2n ** 256n - 1n },
+        { kind: "delegate", to: ORCH, amount: LPT },
+      ])
+    ).toMatch(/^Approve unlimited LPT for delegating \+ Delegate 1\S* LPT to /);
+  });
+
   it("names everything else a batch does", () => {
     const text = title([
       { kind: "delegate", to: SAFE, amount: LPT },
