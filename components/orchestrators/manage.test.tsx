@@ -88,6 +88,19 @@ describe("ManageOrchestrator, with changes queued in its Safe", () => {
     expect(container.textContent).toContain("Change to 40% · 25%");
   });
 
+  it("says when a change is batched with something else", () => {
+    mockProposals = [
+      {
+        ...setRates,
+        actions: [...setRates.actions, { kind: "undelegate", amount: 1n }],
+      },
+    ];
+    const { container } = render(page());
+    expect(container.textContent).toContain(
+      "Change to 40% · 25%, with 1 other action, is waiting in its Safe"
+    );
+  });
+
   it("reads its settings again once a queued change is gone", async () => {
     mockProposals = [setCaller, setRates];
     const { rerender } = render(page());

@@ -1,5 +1,7 @@
 "use client";
 
+import { Fragment } from "react";
+
 import {
   pollTitle,
   toProposalId,
@@ -10,7 +12,7 @@ import { formatETH, formatLPT, fromWei, shortAddress } from "@/lib/format";
 import { useGovernance } from "@/lib/hooks/queries";
 import type { PortfolioAccount } from "@/lib/hooks/watchlist";
 import { formatRate } from "@/lib/orchestrators/manage";
-import type { ProposalAction } from "@/lib/safe/proposals";
+import { namedActions, type ProposalAction } from "@/lib/safe/proposals";
 import { type SafeProposal, safeTxUrl } from "@/lib/safe/queue";
 
 import { type Insight, insightOrchestrator } from "./side-panels";
@@ -51,9 +53,8 @@ function PollName({ address }: { address: string }) {
 
 const SUPPORT = ["Against", "For", "Abstain"];
 
-/** The proposal in a phrase; an approval alongside a delegation is implied. */
-function summary(actions: ProposalAction[]): React.ReactNode {
-  const main = actions.find((a) => a.kind !== "approve") ?? actions[0];
+/** One action in a phrase. */
+function phrase(main: ProposalAction): React.ReactNode {
   switch (main.kind) {
     case "delegate":
       return (
@@ -114,6 +115,16 @@ function summary(actions: ProposalAction[]): React.ReactNode {
   }
 }
 
+/** Everything the proposal does, so nothing in a batch goes unsaid. */
+function summary(actions: ProposalAction[]): React.ReactNode {
+  return namedActions(actions).map((a, i) => (
+    <Fragment key={i}>
+      {i > 0 && " + "}
+      {phrase(a)}
+    </Fragment>
+  ));
+}
+
 /**
  * Livepeer actions waiting in one of the portfolio's Safes, most complete
  * first. Each links to the transaction in Safe{Wallet} to sign or execute.
@@ -139,7 +150,8 @@ export function safeInsights(
         external: true,
         title: (
           <>
-            {summary(p.actions)} is waiting in{" "}
+            {summary(p.actions)}{" "}
+            {namedActions(p.actions).length > 1 ? "are" : "is"} waiting in{" "}
             <WalletName address={p.safe} label={label} />
           </>
         ),

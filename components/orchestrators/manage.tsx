@@ -20,7 +20,7 @@ import { useSafeProposals } from "@/lib/hooks/safe";
 import { usePortfolioAccounts } from "@/lib/hooks/watchlist";
 import { formatRate } from "@/lib/orchestrators/manage";
 import { TERMS } from "@/lib/orchestrators/terms";
-import type { ProposalAction } from "@/lib/safe/proposals";
+import { namedActions, type ProposalAction } from "@/lib/safe/proposals";
 import { type SafeProposal, safeTxUrl } from "@/lib/safe/queue";
 import { useProtocolContract } from "@/lib/staking/contracts";
 import type { OrchestratorDetail } from "@/lib/subgraph/network";
@@ -45,7 +45,8 @@ function pendingFor<K extends ProposalAction["kind"]>(
 
 /**
  * A change already queued in the orchestrator's Safe, so its other owners
- * sign that one instead of proposing it again.
+ * sign that one instead of proposing it again. Says when it's batched with
+ * more, which signing it would do too.
  */
 function PendingChange({
   proposal,
@@ -54,6 +55,7 @@ function PendingChange({
   proposal: SafeProposal;
   children: React.ReactNode;
 }) {
+  const others = namedActions(proposal.actions).length - 1;
   return (
     <a
       href={safeTxUrl(proposal.safe, proposal.id)}
@@ -62,8 +64,13 @@ function PendingChange({
       className="group flex items-start justify-between gap-2 rounded-md bg-hover px-3 py-2 text-ui-caption text-muted-foreground"
     >
       <span>
-        <span className="text-foreground">{children}</span> is waiting in its
-        Safe · {proposal.confirmations} of {proposal.required} signatures
+        <span className="text-foreground">
+          {children}
+          {others > 0 &&
+            `, with ${others} other ${others === 1 ? "action" : "actions"},`}
+        </span>{" "}
+        is waiting in its Safe · {proposal.confirmations} of {proposal.required}{" "}
+        signatures
       </span>
       <ArrowUpRight className="mt-0.5 size-3.5 shrink-0 group-hover:text-foreground" />
     </a>

@@ -1,0 +1,46 @@
+import { renderToStaticMarkup } from "react-dom/server";
+
+import type { SafeProposal } from "@/lib/safe/queue";
+
+import { safeInsights } from "./safe-insights";
+
+const SAFE = "0x1111111111111111111111111111111111111111";
+const ORCH = "0xb29178bd5e0da702ab69129048af7b9fcf222026";
+const LPT = 10n ** 18n;
+
+jest.mock("@/components/governance/model", () => ({}));
+jest.mock("@/components/identity", () => ({ useIdentity: () => ({}) }));
+jest.mock("@/lib/hooks/queries", () => ({ useGovernance: () => ({}) }));
+jest.mock("./side-panels", () => ({
+  insightOrchestrator: (address: string) => address,
+}));
+
+const title = (actions: SafeProposal["actions"]) => {
+  const [insight] = safeInsights(
+    [{ id: "a", safe: SAFE, nonce: 1, confirmations: 1, required: 2, actions }],
+    []
+  );
+  return renderToStaticMarkup(<>{insight.title}</>).replace(/<[^>]+>/g, "");
+};
+
+describe("safeInsights", () => {
+  it("leaves an approval out of a delegation", () => {
+    expect(
+      title([
+        { kind: "approve", amount: LPT },
+        { kind: "delegate", to: ORCH, amount: LPT },
+      ])
+    ).toMatch(/^Delegate 1\S* LPT to 0xb291\S+ is waiting in /);
+  });
+
+  it("names everything else a batch does", () => {
+    const text = title([
+      { kind: "delegate", to: SAFE, amount: LPT },
+      { kind: "setRates", rewardCut: 100_000, feeShare: 500_000 },
+      { kind: "withdrawFees", amount: LPT },
+    ]);
+    expect(text).toMatch(
+      /^Delegate .+ \+ Set reward cut to 10% and fee share to 50% \+ Withdraw .+ in fees are waiting in /
+    );
+  });
+});
